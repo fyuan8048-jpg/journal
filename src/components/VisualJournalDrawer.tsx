@@ -153,12 +153,12 @@ export const VisualJournalDrawer: React.FC<VisualJournalDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-md animate-in fade-in duration-300">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in duration-300">
       {/* Backdrop click to close */}
-      <div className="absolute inset-0" onClick={onClose} />
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
 
       {/* Slide-out Liquid Glass Drawer */}
-      <div className="relative w-full max-w-lg md:max-w-xl h-full flex flex-col bg-neutral-950/85 border-l border-white/15 backdrop-blur-3xl shadow-[0_0_80px_rgba(0,0,0,0.9)] z-10 overflow-hidden animate-in slide-in-from-right duration-300">
+      <div className="relative w-full max-w-lg md:max-w-xl h-full flex flex-col bg-neutral-950/90 border-l border-white/15 backdrop-blur-2xl shadow-[0_0_80px_rgba(0,0,0,0.85)] z-10 overflow-hidden animate-slide-left">
         {/* Ambient Top Glow */}
         <div className="pointer-events-none absolute -top-20 -right-20 w-80 h-80 bg-gradient-to-b from-purple-500/15 via-emerald-500/10 to-transparent blur-3xl" />
 

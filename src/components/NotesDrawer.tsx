@@ -113,9 +113,10 @@ export const NotesDrawer: React.FC<NotesDrawerProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/70 backdrop-blur-sm animate-fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
       <div
-        className="relative w-full max-w-md h-full bg-neutral-950/95 border-l border-emerald-500/30 flex flex-col shadow-[-10px_0_40px_rgba(0,0,0,0.8)] text-white overflow-hidden animate-slide-left"
+        className="relative z-10 w-full max-w-md h-full bg-neutral-950/90 border-l border-white/15 backdrop-blur-2xl flex flex-col shadow-[-10px_0_40px_rgba(0,0,0,0.8)] text-white overflow-hidden animate-slide-left"
       >
         {/* Header */}
         <div className="p-5 border-b border-white/10 bg-black/40">

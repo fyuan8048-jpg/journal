@@ -43,15 +43,15 @@ export const DEFAULT_CLOCK_CUSTOM_SETTINGS: ClockCustomSettings = {
   brightness: 1.0,
   scale: 1.0,
   transparency: 1.0,
-  fontFamily: 'Montserrat',
-  shadowStyle: 'halo',
+  fontFamily: '',
+  shadowStyle: undefined,
   shadowBlur: 14,
   shadowOpacity: 0.85,
   titleScale: 1.0,
   titleBrightness: 1.0,
   titleTransparency: 1.0,
-  titleColor: '#ffffff',
-  titleFontFamily: 'Montserrat',
+  titleColor: '',
+  titleFontFamily: '',
 };
 
 export interface CountdownEvent {

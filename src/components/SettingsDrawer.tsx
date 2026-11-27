@@ -109,8 +109,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-md h-full bg-neutral-950/95 border-l border-emerald-500/30 text-white shadow-2xl flex flex-col p-6 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full max-w-md h-full bg-neutral-950/90 border-l border-white/15 backdrop-blur-2xl text-white shadow-2xl flex flex-col p-6 overflow-y-auto animate-slide-left">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-white/10">
           <div className="flex items-center gap-2.5">

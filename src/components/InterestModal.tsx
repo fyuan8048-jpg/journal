@@ -27,8 +27,9 @@ export const InterestModal: React.FC<InterestModalProps> = ({ isOpen, onClose })
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-xl p-6 sm:p-8 rounded-3xl bg-neutral-950/95 border border-emerald-500/30 shadow-2xl text-white">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full sm:max-w-md h-[86dvh] sm:h-full p-6 sm:p-7 rounded-t-3xl sm:rounded-none bg-neutral-950/90 border-t sm:border-t-0 sm:border-l border-white/15 backdrop-blur-2xl shadow-[-16px_0_60px_rgba(0,0,0,0.75)] text-white flex flex-col overflow-y-auto animate-sheet-up sm:animate-slide-left">
         {/* Close Button */}
         <button
           onClick={onClose}

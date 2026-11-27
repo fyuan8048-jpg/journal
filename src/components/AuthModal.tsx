@@ -154,8 +154,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-xl animate-fade-in">
-      <div className="relative w-full max-w-md max-h-[95vh] flex flex-col rounded-3xl bg-neutral-900/80 border border-white/10 shadow-[0_0_50px_rgba(0,0,0,0.5)] text-white overflow-hidden backdrop-blur-3xl">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full sm:max-w-md h-[88dvh] sm:h-full flex flex-col rounded-t-3xl sm:rounded-none bg-neutral-950/90 border-t sm:border-t-0 sm:border-l border-white/15 backdrop-blur-2xl shadow-[-16px_0_60px_rgba(0,0,0,0.75)] text-white overflow-hidden animate-sheet-up sm:animate-slide-left">
         <button
           onClick={onClose}
           className="absolute top-5 right-5 z-10 p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"

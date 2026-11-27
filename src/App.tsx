@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CountdownDisplay } from './components/CountdownDisplay';
 import { HeaderDock } from './components/HeaderDock';
@@ -16,7 +16,7 @@ import { NotesDrawer } from './components/NotesDrawer';
 import { VisualJournalDrawer } from './components/VisualJournalDrawer';
 import { CollectionsVaultModal } from './components/CollectionsVaultModal';
 import { CURATED_BACKGROUNDS, getDailyBackground, type BackgroundItem } from './data/curatedBackgrounds';
-import { getAdaptedTheme, type ClockStylePreset } from './utils/themeAdapter';
+import { CLOCK_PRESETS, getAdaptedTheme, type ClockStylePreset } from './utils/themeAdapter';
 import { soundEngine, type SoundEffectType, type MusicTrack, BUILTIN_MUSIC_TRACKS } from './audio/soundEngine';
 import {
   DEFAULT_COUNTDOWN_EVENTS,
@@ -24,7 +24,7 @@ import {
   DEFAULT_CLOCK_CUSTOM_SETTINGS,
   type ClockCustomSettings,
 } from './utils/countdown';
-import { Minimize2, Check } from 'lucide-react';
+import { Eye, Minimize2, Check } from 'lucide-react';
 import { extractYouTubeId, sendYouTubeCommand, buildYouTubeEmbedUrl } from './utils/mediaUrlParser';
 
 function AppContent() {
@@ -45,12 +45,17 @@ function AppContent() {
   const [activeCustomUrl, setActiveCustomUrl] = useState<string | undefined>(preferences?.activeCustomImageUrl);
   const [hasVideoError, setHasVideoError] = useState(false);
 
-  // Global feedback toast
+  // Global feedback toast (debounced cleanly on rapid switches like pressing T)
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const showToast = (msg: string) => {
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
 
   // Independent Dual Audio Channels
   // Channel 1: Clock Ticking Sound
@@ -245,8 +250,145 @@ function AppContent() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSoundStudioOpen, setIsSoundStudioOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [isCinemaMode, setIsCinemaMode] = useState(false);
+  const [isHudLockedHidden, setIsHudLockedHidden] = useState(false);
+  const [isHudActive, setIsHudActive] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false
+  );
+  const hudInactivityTimerRef = useRef<number | null>(null);
+  const isHoveringHudRef = useRef(false);
+
+  const isAnyPanelOpen =
+    isBackgroundModalOpen ||
+    isCollectionsVaultOpen ||
+    isVisualJournalOpen ||
+    isInterestModalOpen ||
+    isCountdownModalOpen ||
+    isClockCustomizerOpen ||
+    isNotesDrawerOpen ||
+    isSettingsOpen ||
+    isSoundStudioOpen ||
+    isAuthOpen;
+
+  const closeAllPanels = useCallback(() => {
+    setIsBackgroundModalOpen(false);
+    setIsCollectionsVaultOpen(false);
+    setIsVisualJournalOpen(false);
+    setIsInterestModalOpen(false);
+    setIsCountdownModalOpen(false);
+    setIsClockCustomizerOpen(false);
+    setIsNotesDrawerOpen(false);
+    setIsSettingsOpen(false);
+    setIsSoundStudioOpen(false);
+    setIsAuthOpen(false);
+  }, []);
+
+  // Track reduced-motion media preference
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (ev: MediaQueryListEvent) => setPrefersReducedMotion(ev.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Theme selection helper (updates preset + clears conflicting per-preset overrides cleanly)
+  const applyThemePreset = useCallback(
+    (preset: ClockStylePreset, clearOverrides = true, silent = false) => {
+      setClockPreset(preset);
+      let nextCustom = customSettings;
+      if (clearOverrides) {
+        nextCustom = {
+          ...customSettings,
+          primaryColor: '',
+          titleColor: '',
+          fontFamily: '',
+          titleFontFamily: '',
+          shadowStyle: undefined,
+        };
+        setCustomSettings(nextCustom);
+      }
+      updatePreferences({
+        clockPreset: preset,
+        ...(clearOverrides ? { clockCustomSettings: nextCustom } : {}),
+      });
+      if (!silent) {
+        soundEngine.playSelect();
+        const info = CLOCK_PRESETS[preset];
+        showToast(`${info?.icon || '🎨'} Theme: ${info?.label || preset}`);
+      }
+    },
+    [customSettings, showToast, updatePreferences]
+  );
+
+  // Auto-hiding Zen HUD controller (~3 seconds of pointer inactivity)
+  const scheduleHudFade = useCallback(() => {
+    if (hudInactivityTimerRef.current) {
+      window.clearTimeout(hudInactivityTimerRef.current);
+      hudInactivityTimerRef.current = null;
+    }
+    hudInactivityTimerRef.current = window.setTimeout(() => {
+      if (!isHoveringHudRef.current && !isAnyPanelOpen) {
+        setIsHudActive(false);
+      }
+    }, 3000);
+  }, [isAnyPanelOpen]);
+
+  const wakeHud = useCallback(() => {
+    setIsHudActive(true);
+    scheduleHudFade();
+  }, [scheduleHudFade]);
+
+  useEffect(() => {
+    if (isHudLockedHidden || isAnyPanelOpen) {
+      if (hudInactivityTimerRef.current) {
+        window.clearTimeout(hudInactivityTimerRef.current);
+        hudInactivityTimerRef.current = null;
+      }
+      return;
+    }
+
+    scheduleHudFade();
+
+    const handleActivity = () => {
+      wakeHud();
+    };
+
+    window.addEventListener('mousemove', handleActivity, { passive: true });
+    window.addEventListener('mousedown', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('touchmove', handleActivity, { passive: true });
+    window.addEventListener('wheel', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity);
+
+    return () => {
+      if (hudInactivityTimerRef.current) {
+        window.clearTimeout(hudInactivityTimerRef.current);
+      }
+      window.removeEventListener('mousemove', handleActivity);
+      window.removeEventListener('mousedown', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('touchmove', handleActivity);
+      window.removeEventListener('wheel', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+    };
+  }, [isHudLockedHidden, isAnyPanelOpen, scheduleHudFade, wakeHud]);
+
+  const handleHudHoverChange = useCallback(
+    (hovering: boolean) => {
+      isHoveringHudRef.current = hovering;
+      if (hovering) {
+        setIsHudActive(true);
+        if (hudInactivityTimerRef.current) {
+          window.clearTimeout(hudInactivityTimerRef.current);
+          hudInactivityTimerRef.current = null;
+        }
+      } else if (!isHudLockedHidden && !isAnyPanelOpen) {
+        scheduleHudFade();
+      }
+    },
+    [isHudLockedHidden, isAnyPanelOpen, scheduleHudFade]
+  );
 
   // Synchronize audio engine channels on mount
   useEffect(() => {
@@ -296,18 +438,72 @@ function AppContent() {
     }
   }, [preferences?.activeCustomImageUrl, preferences?.activeBackgroundId, preferences?.interests]);
 
-  // Fullscreen change listener & ESC handler
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  // Fullscreen listener & Ergonomic Keyboard Shortcuts (F, H, T, Esc)
   useEffect(() => {
     const handleFsChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
       if (e.key === 'Escape') {
-        setIsCinemaMode(false);
+        if (isAnyPanelOpen) {
+          e.preventDefault();
+          closeAllPanels();
+          return;
+        }
+        if (isHudLockedHidden) {
+          setIsHudLockedHidden(false);
+          wakeHud();
+        }
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
+        return;
+      }
+
+      if (isTyping) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'f') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (key === 'h') {
+        e.preventDefault();
+        setIsHudLockedHidden(prev => {
+          const next = !prev;
+          if (!next) {
+            setIsHudActive(true);
+            showToast('Zen HUD active (auto-hides after 3s)');
+          } else {
+            showToast('HUD locked hidden (press H to restore)');
+          }
+          return next;
+        });
+      } else if (key === 't') {
+        e.preventDefault();
+        const presetKeys = Object.keys(CLOCK_PRESETS) as ClockStylePreset[];
+        const idx = presetKeys.indexOf(clockPreset);
+        const step = e.shiftKey ? -1 : 1;
+        const nextIdx = (idx + step + presetKeys.length) % presetKeys.length;
+        applyThemePreset(presetKeys[nextIdx], true);
       }
     };
 
@@ -317,15 +513,16 @@ function AppContent() {
       document.removeEventListener('fullscreenchange', handleFsChange);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
-
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-      document.exitFullscreen().catch(() => {});
-    }
-  };
+  }, [
+    isAnyPanelOpen,
+    isHudLockedHidden,
+    clockPreset,
+    closeAllPanels,
+    wakeHud,
+    toggleFullscreen,
+    applyThemePreset,
+    showToast,
+  ]);
 
   const handleToggleClockMute = () => {
     const next = !isClockMuted;
@@ -577,34 +774,78 @@ function AppContent() {
   const backgroundPalette = activeCustomUrl ? undefined : activeBackground?.palette;
   const adaptedTheme = getAdaptedTheme(clockPreset, backgroundPalette, customSettings);
 
-  // Pure Clean View Condition: in full screen OR cinema mode, ONLY the countdown is visible!
-  const isPureCountdownOnly = isCinemaMode || isFullscreen;
+  // Dual-layer smooth crossfade state when switching artwork/themes
+  const [displayedBgMedia, setDisplayedBgMedia] = useState<string>(currentBgMedia);
+  const [fadingOutBgMedia, setFadingOutBgMedia] = useState<string | null>(null);
+  const [isCrossfadePreparing, setIsCrossfadePreparing] = useState(false);
+
+  useEffect(() => {
+    if (currentBgMedia === displayedBgMedia) return;
+    setFadingOutBgMedia(displayedBgMedia);
+    setDisplayedBgMedia(currentBgMedia);
+    if (prefersReducedMotion) {
+      setFadingOutBgMedia(null);
+      setIsCrossfadePreparing(false);
+      return;
+    }
+    setIsCrossfadePreparing(true);
+    let innerRaf = 0;
+    const outerRaf = requestAnimationFrame(() => {
+      innerRaf = requestAnimationFrame(() => {
+        setIsCrossfadePreparing(false);
+      });
+    });
+    const timer = window.setTimeout(() => {
+      setFadingOutBgMedia(null);
+    }, 750);
+    return () => {
+      cancelAnimationFrame(outerRaf);
+      if (innerRaf) cancelAnimationFrame(innerRaf);
+      window.clearTimeout(timer);
+    };
+  }, [currentBgMedia, displayedBgMedia, prefersReducedMotion]);
+
+  // Auto-hiding Zen HUD visibility
+  const effectiveHudVisible = !isHudLockedHidden && (isHudActive || isAnyPanelOpen);
 
   return (
     <div
-      onDoubleClick={() => {
-        // Double click anywhere to toggle clean cinema view
-        if (isPureCountdownOnly) {
-          setIsCinemaMode(false);
-          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-        } else {
-          setIsCinemaMode(true);
-        }
+      onDoubleClick={(e) => {
+        if (isAnyPanelOpen) return;
+        const target = e.target as HTMLElement;
+        if (target.closest('button, input, textarea, select, a, header')) return;
+        setIsHudLockedHidden(prev => {
+          const next = !prev;
+          if (!next) wakeHud();
+          return next;
+        });
       }}
-      className="relative min-h-screen w-full flex flex-col items-center justify-center overflow-hidden bg-black text-white"
+      className="relative h-[100dvh] min-h-[100dvh] w-full flex flex-col items-center justify-center overflow-hidden bg-black text-white"
     >
-      {/* 1. Base Comic / Marvel Artwork, Motion Video, or Ambient YouTube Background */}
-      {/* Bedrock Artwork Image Layer (Always visible underneath so the screen NEVER goes black) */}
+      {/* 1. Living Full-Bleed Artwork Canvas (Smooth Dual-Layer Crossfade) */}
+      {fadingOutBgMedia && (
+        <img
+          key={`bg-out-${fadingOutBgMedia}`}
+          src={fadingOutBgMedia}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+          onError={(e) => {
+            (e.target as HTMLImageElement).src = CURATED_BACKGROUNDS[0].imageUrl;
+          }}
+        />
+      )}
+
       <img
-        key={`bg-base-${currentBgMedia}`}
-        src={currentBgMedia}
+        key={`bg-base-${displayedBgMedia}`}
+        src={displayedBgMedia}
         alt="Background Artwork"
-        className={`absolute inset-0 w-full h-full object-cover select-none pointer-events-none transition-opacity duration-700 ${
-          isBgVideoPlaying ? 'animate-ambient-drift' : ''
-        }`}
+        className={`absolute inset-0 w-full h-full object-cover select-none pointer-events-none transition-opacity duration-700 ease-out motion-reduce:transition-none ${
+          isCrossfadePreparing ? 'opacity-0' : 'opacity-100'
+        } ${isBgVideoPlaying && !prefersReducedMotion ? 'animate-ambient-drift' : ''}`}
         style={{
           animationDuration: `${30 / bgVideoSpeed}s`,
-          animationPlayState: isBgVideoPlaying ? 'running' : 'paused',
+          animationPlayState: isBgVideoPlaying && !prefersReducedMotion ? 'running' : 'paused',
         }}
         onError={(e) => {
           (e.target as HTMLImageElement).src = CURATED_BACKGROUNDS[0].imageUrl;
@@ -621,7 +862,7 @@ function AppContent() {
           loop
           muted={isBgVideoMuted}
           playsInline
-          className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none transition-opacity duration-700"
+          className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none transition-opacity duration-700 motion-reduce:transition-none"
           onError={() => setHasVideoError(true)}
           onLoadedMetadata={(e) => {
             const vid = e.currentTarget;
@@ -638,7 +879,7 @@ function AppContent() {
 
       {/* YouTube 4K Ambient Stream Layer */}
       {isCurrentBgYouTube && currentBgYouTubeId && (
-        <div className="absolute inset-0 w-full h-full overflow-hidden select-none pointer-events-none transition-opacity duration-700">
+        <div className="absolute inset-0 w-full h-full overflow-hidden select-none pointer-events-none transition-opacity duration-700 motion-reduce:transition-none">
           <iframe
             ref={bgYouTubeIframeRef}
             key={`yt-bg-${currentBgYouTubeId}`}
@@ -665,83 +906,105 @@ function AppContent() {
                   sendYouTubeCommand(bgYouTubeIframeRef.current, 'setVolume', [Math.round(bgVideoVolume * 100)]);
                 }
                 sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [bgVideoSpeed]);
+                sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackQuality', ['highres']);
+                sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackQualityRange', ['hd1080', 'highres']);
               }
             }}
           />
         </div>
       )}
 
-      {/* 2. Clean subtle overlay to ensure countdown numerals remain crisp and readable */}
-      <div className="absolute inset-0 bg-black/35 pointer-events-none" />
-      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/50 pointer-events-none" />
+      {/* 2. Cardless Atmospheric Legibility Scrim — Wide-Feathered Radial Vignette Behind Text Band */}
+      <div
+        className="absolute inset-0 pointer-events-none transition-all duration-700 motion-reduce:transition-none"
+        style={{
+          background: `radial-gradient(ellipse 86% 48% at 50% 50%, rgba(${adaptedTheme.scrimTint}, ${adaptedTheme.scrimOpacity}) 0%, rgba(${adaptedTheme.scrimTint}, ${(adaptedTheme.scrimOpacity * 0.5).toFixed(3)}) 46%, rgba(${adaptedTheme.scrimTint}, 0) 100%)`,
+        }}
+      />
+      {/* Gentle edge gradient active while HUD is visible */}
+      <div
+        className={`absolute inset-0 pointer-events-none transition-opacity duration-500 motion-reduce:transition-none ${
+          effectiveHudVisible ? 'opacity-100' : 'opacity-15'
+        }`}
+        style={{
+          background:
+            'linear-gradient(to bottom, rgba(0,0,0,0.34) 0%, transparent 18%, transparent 82%, rgba(0,0,0,0.38) 100%)',
+        }}
+      />
 
       {/* Floating Notification Toast */}
       {toastMessage && (
-        <div className="fixed top-20 z-50 px-4 py-2 rounded-2xl bg-neutral-950/90 border border-emerald-500/60 shadow-[0_0_25px_rgba(0,255,136,0.3)] backdrop-blur-xl text-xs font-bold text-emerald-300 animate-fade-in flex items-center gap-2 pointer-events-none">
-          <Check className="w-4 h-4 text-emerald-400 stroke-[3]" />
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full bg-neutral-950/80 border border-white/15 shadow-[0_8px_30px_rgba(0,0,0,0.5)] backdrop-blur-xl text-xs font-medium text-white/95 animate-fade-in flex items-center gap-2 pointer-events-none whitespace-nowrap">
+          <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* 3. Top Navigation Dock (Completely hidden in Fullscreen / Cinema Mode) */}
-      {!isPureCountdownOnly && (
-        <HeaderDock
-          activeCountdown={activeCountdown}
-          isMuted={isClockMuted}
-          onToggleMute={handleToggleClockMute}
-          onOpenCountdowns={() => {
-            setIsCountdownModalOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onOpenBackgrounds={() => handleOpenBackgrounds('curated')}
-          onOpenCollections={() => {
-            setIsCollectionsVaultOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onOpenJournal={() => {
-            setIsVisualJournalOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onOpenSoundStudio={() => {
-            setIsSoundStudioOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onOpenClockCustomizer={() => {
-            setIsClockCustomizerOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onOpenNotes={() => {
-            setIsNotesDrawerOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onOpenSettings={() => {
-            setIsSettingsOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onOpenAuth={() => {
-            setIsAuthOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-          onEnterCinemaMode={() => setIsCinemaMode(true)}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={toggleFullscreen}
-        />
-      )}
+      {/* 3. Auto-Hiding Peripheral Zen HUD Top Cluster */}
+      <HeaderDock
+        activeCountdown={activeCountdown}
+        isMuted={isClockMuted}
+        onToggleMute={handleToggleClockMute}
+        onOpenCountdowns={() => {
+          setIsCountdownModalOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenBackgrounds={() => handleOpenBackgrounds('curated')}
+        onOpenCollections={() => {
+          setIsCollectionsVaultOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenJournal={() => {
+          setIsVisualJournalOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenSoundStudio={() => {
+          setIsSoundStudioOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenClockCustomizer={() => {
+          setIsClockCustomizerOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenNotes={() => {
+          setIsNotesDrawerOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenSettings={() => {
+          setIsSettingsOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenAuth={() => {
+          setIsAuthOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onEnterCinemaMode={() => {
+          setIsHudLockedHidden(true);
+          showToast('HUD locked hidden (press H to restore)');
+        }}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={toggleFullscreen}
+        isHudVisible={effectiveHudVisible}
+        onHudHoverChange={handleHudHoverChange}
+      />
 
-      {/* 4. Central Liquid Glass Countdown Clock (No scrollbars, fully responsive) */}
-      <main className="relative z-10 flex-1 flex items-center justify-center w-full px-2 sm:px-4 pt-6 sm:pt-10 pb-12 sm:pb-16 no-scrollbar overflow-x-hidden">
+      {/* 4. Central Raw, Borderless Editorial Countdown Typography */}
+      <main className="relative z-10 flex-1 flex items-center justify-center w-full no-scrollbar overflow-hidden">
         <CountdownDisplay
           targetDate={activeCountdown.targetDate}
           title={activeCountdown.title}
           subtitle={activeCountdown.subtitle}
           theme={adaptedTheme}
           includeYears={includeYears}
-          onOpenCustomizer={() => setIsClockCustomizerOpen(true)}
+          onOpenCustomizer={() => {
+            setIsClockCustomizerOpen(true);
+            soundEngine.playTransitionWhoosh();
+          }}
         />
       </main>
 
-      {/* 5. Background Video Controls Widget (Only visible when video background is active) */}
-      {isCurrentBgVideo && !isPureCountdownOnly && (
+      {/* 5. Peripheral Bottom-Left Background Motion Controls */}
+      {isCurrentBgVideo && (
         <BackgroundVideoControls
           title={
             activeCustomUrl
@@ -756,19 +1019,21 @@ function AppContent() {
           onVolumeChange={handleBgVideoVolumeChange}
           speed={bgVideoSpeed}
           onSpeedChange={handleBgVideoSpeedChange}
+          isHudVisible={effectiveHudVisible}
+          onHudHoverChange={handleHudHoverChange}
         />
       )}
 
-      {/* 6. Floating Music Player Mini-Dock (Hidden in Fullscreen / Cinema Mode) */}
-      {!isPureCountdownOnly && (
-        <MusicPlayerDock
-          currentTrack={currentTrack}
-          setCurrentTrack={setCurrentTrack}
-          isMusicPlaying={isMusicPlaying}
-          setIsMusicPlaying={setIsMusicPlaying}
-          onOpenSoundStudio={() => setIsSoundStudioOpen(true)}
-        />
-      )}
+      {/* 6. Peripheral Bottom-Right Music Player Mini-Dock */}
+      <MusicPlayerDock
+        currentTrack={currentTrack}
+        setCurrentTrack={setCurrentTrack}
+        isMusicPlaying={isMusicPlaying}
+        setIsMusicPlaying={setIsMusicPlaying}
+        onOpenSoundStudio={() => setIsSoundStudioOpen(true)}
+        isHudVisible={effectiveHudVisible}
+        onHudHoverChange={handleHudHoverChange}
+      />
 
       {/* Offscreen YouTube Soundtrack Stream (Active audio rendering thread) */}
       {currentTrack.isYouTube && currentTrack.youTubeId && (
@@ -817,24 +1082,37 @@ function AppContent() {
         </div>
       )}
 
-      {/* 8. Subtle Exit Button for Fullscreen/Cinema (Only appears on hover near top right) */}
-      {isPureCountdownOnly && (
-        <div className="fixed top-4 right-4 z-50 opacity-0 hover:opacity-100 transition-opacity duration-300">
-          <button
-            onClick={() => {
-              setIsCinemaMode(false);
-              if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-            }}
-            className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/80 hover:bg-black border border-white/20 hover:border-emerald-500 text-xs font-bold text-white transition-all shadow-xl backdrop-blur-md"
-          >
-            <Minimize2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Exit Fullscreen (ESC)</span>
-          </button>
+      {/* 8. Ghost HUD Restore Pill (Appears only on direct top-right corner hover when HUD is locked hidden) */}
+      {(isHudLockedHidden || isFullscreen) && !isAnyPanelOpen && (
+        <div className="fixed top-4 right-4 z-50 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-300 flex items-center gap-2">
+          {isHudLockedHidden && (
+            <button
+              onClick={() => {
+                setIsHudLockedHidden(false);
+                wakeHud();
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 border border-white/15 text-xs font-medium text-white transition-all shadow-xl backdrop-blur-md"
+            >
+              <Eye className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Show HUD (H)</span>
+            </button>
+          )}
+          {isFullscreen && !effectiveHudVisible && (
+            <button
+              onClick={() => {
+                if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 border border-white/15 text-xs font-medium text-white transition-all shadow-xl backdrop-blur-md"
+            >
+              <Minimize2 className="w-3.5 h-3.5 text-white/80" />
+              <span>Exit Fullscreen (F)</span>
+            </button>
+          )}
         </div>
       )}
 
       {/* 9. First-Interaction Audio Unlock Toast */}
-      {!hasInteractedAudio && !isPureCountdownOnly && (
+      {!hasInteractedAudio && effectiveHudVisible && (
         <AudioUnlockBanner
           onDismiss={() => {
             setHasInteractedAudio(true);
@@ -884,10 +1162,7 @@ function AppContent() {
         onClose={() => setIsClockCustomizerOpen(false)}
         clockPreset={clockPreset}
         setClockPreset={(preset) => {
-          setClockPreset(preset);
-          updatePreferences({ clockPreset: preset });
-          soundEngine.playSelect();
-          showToast(`✓ Theme: ${preset}`);
+          applyThemePreset(preset, false, false);
         }}
         customSettings={customSettings}
         setCustomSettings={handleUpdateCustomSettings}
@@ -903,6 +1178,10 @@ function AppContent() {
         isOpen={isNotesDrawerOpen}
         onClose={() => setIsNotesDrawerOpen(false)}
         activeCountdown={activeCountdown}
+        onSelectCountdown={(id) => {
+          updatePreferences({ activeCountdownId: id });
+          soundEngine.playSelect();
+        }}
       />
 
       <SoundManagerModal
@@ -976,8 +1255,7 @@ function AppContent() {
         }}
         clockPreset={clockPreset}
         setClockPreset={(preset: ClockStylePreset) => {
-          setClockPreset(preset);
-          updatePreferences({ clockPreset: preset });
+          applyThemePreset(preset, true, false);
         }}
         includeYears={includeYears}
         setIncludeYears={(inc: boolean) => {

@@ -310,26 +310,28 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col rounded-3xl bg-neutral-950/95 border border-emerald-500/30 shadow-2xl text-white overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full sm:max-w-xl h-[88dvh] sm:h-full flex flex-col rounded-t-3xl sm:rounded-none bg-neutral-950/90 border-t sm:border-t-0 sm:border-l border-white/15 backdrop-blur-2xl shadow-[-16px_0_60px_rgba(0,0,0,0.75)] text-white overflow-hidden animate-sheet-up sm:animate-slide-left">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-white/10">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-black/30">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-950/80 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-              <Music className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-emerald-300">
+              <Music className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-xl sm:text-2xl font-black font-display text-white">
-                Audio & Soundtrack Studio
+              <h2 className="text-lg sm:text-xl font-black font-display text-white">
+                Audio &amp; Soundtrack Studio
               </h2>
-              <p className="text-xs text-neutral-400">
-                Avengers Doomsday themes, clock ticking profiles, and custom music uploads
+              <p className="text-[11px] text-neutral-400">
+                Ambient themes, clock ticking profiles &amp; custom audio
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+            aria-label="Close Sound Studio"
           >
             <X className="w-5 h-5" />
           </button>

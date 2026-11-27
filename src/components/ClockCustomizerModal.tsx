@@ -54,9 +54,12 @@ const COLOR_PALETTES = [
 ];
 
 const FONTS = [
+  { id: 'Inter', name: 'Inter (Clean Editorial)' },
+  { id: 'Space Grotesk', name: 'Space Grotesk (Modern Geometric)' },
+  { id: 'Cormorant Garamond', name: 'Cormorant Garamond (Luxury Serif)' },
+  { id: 'Montserrat', name: 'Montserrat (Bold Poster Sans)' },
   { id: 'Orbitron', name: 'Orbitron (Futuristic Display)' },
   { id: 'Cinzel', name: 'Cinzel (Cinematic Serif)' },
-  { id: 'Montserrat', name: 'Montserrat (Modern Bold Sans)' },
   { id: 'Rajdhani', name: 'Rajdhani (HUD Tech)' },
   { id: 'Share Tech Mono', name: 'Share Tech (Digital Terminal)' },
 ];
@@ -144,47 +147,51 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
       brightness: 1.0,
       scale: 1.0,
       transparency: 1.0,
-      fontFamily: 'Orbitron',
-      shadowStyle: 'deep',
+      fontFamily: '',
+      shadowStyle: undefined,
       shadowBlur: 14,
-      shadowOpacity: 0.95,
+      shadowOpacity: 0.85,
       titleScale: 1.0,
       titleBrightness: 1.0,
       titleTransparency: 1.0,
-      titleColor: '#ffffff',
-      titleFontFamily: 'Orbitron',
+      titleColor: '',
+      titleFontFamily: '',
     });
-    setClockPreset('doomsday');
+    setClockPreset('liquid_glass');
   };
 
-  const activeColor = customSettings.primaryColor || CLOCK_PRESETS[clockPreset]?.primary || '#00ff88';
-  const activeTitleColor = customSettings.titleColor || '#ffffff';
+  const presetInfo = CLOCK_PRESETS[clockPreset] || CLOCK_PRESETS.liquid_glass;
+  const activeColor = customSettings.primaryColor || presetInfo.primary || '#e0f2fe';
+  const activeTitleColor = customSettings.titleColor || presetInfo.titleColor || '#ffffff';
+  const activeFont = customSettings.fontFamily || presetInfo.fontFamily || 'Inter';
+  const activeTitleFont = customSettings.titleFontFamily || presetInfo.titleFontFamily || activeFont;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-3xl bg-neutral-950/95 border border-emerald-500/30 shadow-[0_0_50px_rgba(0,0,0,0.9)] text-white overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full sm:max-w-lg h-[88dvh] sm:h-full flex flex-col rounded-t-3xl sm:rounded-none bg-neutral-950/90 border-t sm:border-t-0 sm:border-l border-white/15 backdrop-blur-2xl shadow-[-16px_0_60px_rgba(0,0,0,0.7)] text-white overflow-hidden animate-sheet-up sm:animate-slide-left">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-white/10 bg-black/40">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-950/80 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-[0_0_15px_rgba(0,255,136,0.2)]">
-              <Palette className="w-5 h-5" />
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 bg-black/30">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-emerald-300 shrink-0">
+              <Palette className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-xl sm:text-2xl font-black font-display text-white">
-                Clock &amp; Title Customizer Studio
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black font-display text-white truncate">
+                Themes &amp; Typography Studio
               </h2>
-              <p className="text-xs text-neutral-400">
-                Customize timer title, target schedule, themes, colors, brightness, scale &amp; fonts
+              <p className="text-[11px] text-neutral-400 truncate">
+                Changes preview live on the canvas behind this drawer
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => {
                 soundEngine.playSelect();
                 saveTheme({
                   id: `theme_${Date.now()}`,
-                  name: `${CLOCK_PRESETS[clockPreset]?.label || clockPreset} (Custom)`,
+                  name: `${presetInfo.label || clockPreset} (Custom)`,
                   preset: clockPreset,
                   customSettings,
                   createdAt: Date.now(),
@@ -193,131 +200,57 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                 setThemeSavedToast(true);
                 setTimeout(() => setThemeSavedToast(false), 3000);
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 hover:text-white text-xs font-mono font-bold tracking-wide transition-all shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 hover:text-white text-xs font-mono font-bold tracking-wide transition-all"
               title="Save current custom theme configuration to your Themes folder in the Vault"
             >
               {themeSavedToast ? <BookmarkCheck className="w-3.5 h-3.5 text-amber-400" /> : <Star className="w-3.5 h-3.5 text-amber-400" />}
-              <span>{themeSavedToast ? 'Saved in Folder!' : 'Save to Folder'}</span>
+              <span className="hidden xs:inline">{themeSavedToast ? 'Saved!' : 'Save'}</span>
             </button>
             <button
               onClick={onClose}
               className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label="Close Customizer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Live Title & Digit Preview Box */}
-        <div className="p-4 bg-black/70 border-b border-white/5 flex flex-col items-center justify-center py-5 select-none overflow-hidden text-center">
-          <span className="text-[10px] uppercase font-bold tracking-widest text-neutral-500 mb-1.5">
-            LIVE PREVIEW
-          </span>
-
-          {/* Title Live Render */}
+        {/* Live Compact Title & Digit Preview Strip */}
+        <div className="px-4 py-3.5 bg-black/45 border-b border-white/5 flex flex-col items-center justify-center select-none overflow-hidden text-center shrink-0">
           <h3
-            className="text-lg sm:text-2xl font-black uppercase tracking-wider mb-2 max-w-lg truncate transition-all"
+            className="text-sm sm:text-base font-bold uppercase tracking-[0.18em] mb-1 max-w-sm truncate transition-all"
             style={{
-              fontFamily: customSettings.titleFontFamily || customSettings.fontFamily,
+              fontFamily: activeTitleFont,
               color: activeTitleColor,
               opacity: customSettings.titleTransparency ?? 1.0,
-              transform: `scale(${customSettings.titleScale ?? 1.0})`,
-              transformOrigin: 'center center',
-              textShadow: `
-                0 0 ${15 * (customSettings.titleBrightness ?? customSettings.brightness)}px ${activeColor},
-                0 0 ${35 * (customSettings.titleBrightness ?? customSettings.brightness)}px ${activeColor},
-                0 2px 8px rgba(0,0,0,0.9)
-              `,
+              textShadow: `0 2px 8px rgba(0,0,0,0.85), 0 0 ${14 * (customSettings.titleBrightness ?? customSettings.brightness)}px ${activeColor}`,
             }}
           >
             {titleInput || 'COUNTDOWN TITLE'}
           </h3>
 
-          {/* Numerals Live Render */}
           <div
-            className="flex items-center gap-2.5 sm:gap-3 transition-all"
-            style={{
-              opacity: customSettings.transparency,
-              transform: `scale(${customSettings.scale})`,
-            }}
+            className="flex items-center gap-2 transition-all tabular-nums"
+            style={{ opacity: customSettings.transparency }}
           >
             <span
-              className="text-4xl sm:text-5xl font-black tabular-nums"
+              className="text-2xl sm:text-3xl font-bold"
               style={{
-                fontFamily: customSettings.fontFamily,
-                color: '#ffffff',
+                fontFamily: activeFont,
+                color: presetInfo.digitColor || '#ffffff',
                 textShadow: buildTextShadow(
                   activeColor,
                   customSettings.brightness,
-                  customSettings.shadowStyle || 'deep',
+                  customSettings.shadowStyle || presetInfo.defaultShadowStyle || 'ambient',
                   customSettings.shadowBlur ?? 14,
-                  customSettings.shadowOpacity ?? 0.95
+                  customSettings.shadowOpacity ?? 0.85
                 ),
               }}
             >
-              08
-            </span>
-            <span
-              className="text-2xl sm:text-3xl font-black"
-              style={{
-                color: activeColor,
-                textShadow: `0 0 ${12 * customSettings.brightness}px ${activeColor}`,
-              }}
-            >
-              :
-            </span>
-            <span
-              className="text-4xl sm:text-5xl font-black tabular-nums"
-              style={{
-                fontFamily: customSettings.fontFamily,
-                color: '#ffffff',
-                textShadow: `
-                  0 0 ${15 * customSettings.brightness}px ${activeColor},
-                  0 0 ${35 * customSettings.brightness}px ${activeColor},
-                  0 3px 8px rgba(0,0,0,0.95)
-                `,
-              }}
-            >
-              42
-            </span>
-            <span
-              className="text-2xl sm:text-3xl font-black"
-              style={{
-                color: activeColor,
-                textShadow: `0 0 ${12 * customSettings.brightness}px ${activeColor}`,
-              }}
-            >
-              :
-            </span>
-            <span
-              className="text-4xl sm:text-5xl font-black tabular-nums"
-              style={{
-                fontFamily: customSettings.fontFamily,
-                color: '#ffffff',
-                textShadow: buildTextShadow(
-                  activeColor,
-                  customSettings.brightness,
-                  customSettings.shadowStyle || 'deep',
-                  customSettings.shadowBlur ?? 14,
-                  customSettings.shadowOpacity ?? 0.95
-                ),
-              }}
-            >
-              19
+              08 : 42 : 19
             </span>
           </div>
-
-          {/* Subtitle Live Render */}
-          <p
-            className="text-[11px] sm:text-xs font-bold tracking-widest uppercase mt-2 max-w-md truncate transition-all"
-            style={{
-              fontFamily: customSettings.fontFamily,
-              color: activeColor,
-              textShadow: '0 2px 6px rgba(0,0,0,0.9)',
-            }}
-          >
-            {subtitleInput || 'COUNTDOWN TAGLINE'}
-          </p>
         </div>
 
         {/* Controls Body */}
@@ -431,7 +364,7 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                     titleBrightness: customSettings.brightness,
                     titleTransparency: customSettings.transparency,
                     titleColor: activeColor,
-                    titleFontFamily: customSettings.fontFamily,
+                    titleFontFamily: activeFont,
                   });
                 }}
                 className="text-[10px] text-cyan-300 hover:text-cyan-200 bg-cyan-950/60 hover:bg-cyan-900/80 px-2.5 py-1 rounded-lg border border-cyan-500/40 transition-colors uppercase tracking-wider font-mono font-bold"
@@ -620,7 +553,7 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 {FONTS.map(f => {
-                  const isSelected = (customSettings.titleFontFamily || customSettings.fontFamily) === f.id;
+                  const isSelected = activeTitleFont === f.id;
                   return (
                     <button
                       key={f.id}
@@ -633,7 +566,7 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                       }`}
                     >
                       <p className="text-[11px] truncate font-bold" style={{ fontFamily: f.id }}>
-                        {f.name.split(' ')[0]}
+                        {f.name.split(' (')[0]}
                       </p>
                     </button>
                   );
@@ -642,18 +575,18 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
             </div>
           </div>
 
-          {/* SECTION 3: PRESET THEMES (16 Curated Themes for Clock & Title) */}
+          {/* SECTION 3: PRESET THEMES (Curated Themes for Clock & Title) */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-1">
               <span className="text-xs font-bold uppercase tracking-widest text-emerald-400 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                3. Curated Clock &amp; Title Themes (16 Presets)
+                3. Curated Themes ({Object.keys(CLOCK_PRESETS).length} Presets)
               </span>
               <span className="text-[10px] text-neutral-400 font-mono">
-                Click any theme to transform clock &amp; title together
+                Press T anytime to cycle themes
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {(Object.keys(CLOCK_PRESETS) as ClockStylePreset[]).map(p => {
                 const conf = CLOCK_PRESETS[p];
                 const isSelected = clockPreset === p && !customSettings.primaryColor;
@@ -665,14 +598,15 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                       setCustomSettings({
                         ...customSettings,
                         primaryColor: '',
-                        titleColor: conf.titleColor,
-                        fontFamily: conf.fontFamily,
-                        titleFontFamily: conf.titleFontFamily,
+                        titleColor: '',
+                        fontFamily: '',
+                        titleFontFamily: '',
+                        shadowStyle: undefined,
                       });
                       soundEngine.playSelect();
                     }}
                     onMouseEnter={() => soundEngine.playUiHover()}
-                    className={`p-3 rounded-2xl border text-left transition-all hover:scale-[1.03] active:scale-[0.98] flex flex-col justify-between ${
+                    className={`p-3 rounded-2xl border text-left transition-all hover:scale-[1.02] active:scale-[0.98] flex flex-col justify-between ${
                       isSelected
                         ? 'bg-neutral-900 border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(0,255,136,0.3)] text-white'
                         : 'bg-white/[0.03] border-white/10 hover:border-white/25 hover:bg-white/[0.06] text-neutral-300'
@@ -765,18 +699,24 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
             </div>
 
             {/* Shadow Style Presets */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {[
+                {
+                  id: 'ambient',
+                  name: 'Soft Ambient',
+                  desc: 'Refined editorial diffuse contact & atmospheric glow',
+                  icon: '🌫️',
+                },
                 {
                   id: 'deep',
                   name: 'Deep Obsidian',
-                  desc: 'High-contrast dark shadow, best for bright art',
+                  desc: 'High-contrast dark contact shadow for bright art',
                   icon: '🌑',
                 },
                 {
                   id: 'halo',
                   name: 'Neon Halo',
-                  desc: 'Radiant glowing aura halo matching clock color',
+                  desc: 'Radiant glowing aura halo matching theme color',
                   icon: '✨',
                 },
                 {
@@ -786,19 +726,13 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                   icon: '💥',
                 },
                 {
-                  id: 'ambient',
-                  name: 'Soft Ambient',
-                  desc: 'Subtle cinematic diffused glow depth',
-                  icon: '🌫️',
-                },
-                {
                   id: 'none',
                   name: 'Crisp Flat',
                   desc: 'Minimalist razor-sharp typography without drop shadow',
                   icon: '⚡',
                 },
               ].map(s => {
-                const isSelected = (customSettings.shadowStyle || 'deep') === s.id;
+                const isSelected = (customSettings.shadowStyle || presetInfo.defaultShadowStyle || 'ambient') === s.id;
                 return (
                   <button
                     key={s.id}
@@ -1004,13 +938,24 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
 
           {/* 8. CLOCK DIGIT TYPOGRAPHY / FONT FAMILY */}
           <div className="space-y-2 pt-2 border-t border-white/10">
-            <span className="text-xs font-bold uppercase tracking-widest text-emerald-400 flex items-center gap-1.5">
-              <Type className="w-3.5 h-3.5" />
-              8. Clock Digit Typography &amp; Font
-            </span>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-widest text-emerald-400 flex items-center gap-1.5">
+                <Type className="w-3.5 h-3.5" />
+                8. Clock Digit Typography &amp; Font
+              </span>
+              {customSettings.fontFamily && (
+                <button
+                  type="button"
+                  onClick={() => setCustomSettings({ ...customSettings, fontFamily: '' })}
+                  className="text-[11px] text-neutral-400 hover:text-white underline"
+                >
+                  Use Theme Font
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {FONTS.map(f => {
-                const isSelected = customSettings.fontFamily === f.id;
+                const isSelected = activeFont === f.id;
                 return (
                   <button
                     key={f.id}

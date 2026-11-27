@@ -154,7 +154,9 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
 
   // 3. Files for Folder 3: Clock Themes & Saved Custom Themes
   const themePresetsKeys: ClockStylePreset[] = [
+    'liquid_glass',
     'doomsday',
+    'godemperor',
     'tva',
     'quantum',
     'wakanda_sunset',
@@ -422,6 +424,16 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
       const key = themePresetsKeys[presetIndex];
       if (key) {
         onSelectClockPreset(key);
+        if (onUpdateCustomSettings && customSettings) {
+          onUpdateCustomSettings({
+            ...customSettings,
+            primaryColor: '',
+            titleColor: '',
+            fontFamily: '',
+            titleFontFamily: '',
+            shadowStyle: undefined,
+          });
+        }
         const presetInfo = CLOCK_PRESETS[key];
         onShowToast(`✓ Theme switched: ${presetInfo?.label || key}`);
       }
@@ -429,8 +441,9 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto bg-black/85 backdrop-blur-2xl animate-in fade-in duration-300">
-      <div className="relative w-full max-w-6xl my-auto rounded-3xl bg-neutral-950/90 border border-white/15 p-6 sm:p-8 shadow-[0_0_80px_rgba(0,0,0,0.95)] overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 backdrop-blur-[3px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full max-w-6xl max-h-[82dvh] overflow-y-auto rounded-t-3xl bg-neutral-950/90 border-t border-white/15 backdrop-blur-2xl p-6 sm:p-8 shadow-[0_-20px_70px_rgba(0,0,0,0.85)] animate-sheet-up">
         {/* Ambient Top Glow */}
         <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 w-[700px] h-[300px] bg-gradient-to-b from-emerald-500/20 via-cyan-500/10 to-transparent blur-3xl" />
 
@@ -540,6 +553,7 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
               seed={42}
               action="add"
               labelPlacement="bottom-left"
+              appear={false}
               appearDelay={0}
               files={uploadedArtFiles}
               onAdd={() => {
@@ -589,6 +603,7 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
               seed={7}
               action="more"
               labelPlacement="top-left"
+              appear={false}
               appearDelay={140}
               files={soundtrackFiles}
               menu={[
@@ -649,6 +664,7 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
               seed={19}
               action="none"
               labelPlacement="top-right"
+              appear={false}
               appearDelay={280}
               files={allThemeFiles}
               onFileSelect={handleSelectTheme}

@@ -12,6 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { type CountdownEvent, DEFAULT_COUNTDOWN_EVENTS } from '../utils/countdown';
+import { CLOCK_PRESETS, type ClockStylePreset } from '../utils/themeAdapter';
 import { useAuth } from '../context/AuthContext';
 import { soundEngine } from '../audio/soundEngine';
 
@@ -50,7 +51,7 @@ export const CountdownModal: React.FC<CountdownModalProps> = ({
   const [subtitle, setSubtitle] = useState('');
   const [targetDate, setTargetDate] = useState('');
   const [category, setCategory] = useState<CountdownEvent['category']>('marvel');
-  const [themePreset, setThemePreset] = useState('doomsday');
+  const [themePreset, setThemePreset] = useState('liquid_glass');
   const [error, setError] = useState('');
 
   // Cinematic Disintegration state
@@ -66,7 +67,7 @@ export const CountdownModal: React.FC<CountdownModalProps> = ({
     setSubtitle('');
     setTargetDate('');
     setCategory('marvel');
-    setThemePreset('doomsday');
+    setThemePreset('liquid_glass');
     setError('');
     setShowForm(true);
   };
@@ -145,26 +146,28 @@ export const CountdownModal: React.FC<CountdownModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col rounded-3xl bg-neutral-950/95 border border-emerald-500/30 shadow-[0_0_50px_rgba(0,0,0,0.9)] text-white overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-start bg-black/25 backdrop-blur-[2px] animate-fade-in">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full sm:max-w-xl h-[88dvh] sm:h-full flex flex-col rounded-t-3xl sm:rounded-none bg-neutral-950/90 border-t sm:border-t-0 sm:border-r border-white/15 backdrop-blur-2xl shadow-[16px_0_60px_rgba(0,0,0,0.7)] text-white overflow-hidden animate-sheet-up sm:animate-slide-right">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-white/10 bg-black/40">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-black/30">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-950/80 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-[0_0_15px_rgba(0,255,136,0.2)]">
-              <Clock className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-emerald-300">
+              <Clock className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-xl sm:text-2xl font-black font-display text-white">
+              <h2 className="text-lg sm:text-xl font-black font-display text-white">
                 Countdown Station
               </h2>
-              <p className="text-xs text-neutral-400">
-                Track, edit, switch, or purge any multiverse countdown timer
+              <p className="text-[11px] text-neutral-400">
+                Track, edit, switch, or purge any countdown timer
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+            aria-label="Close Countdown Station"
           >
             <X className="w-5 h-5" />
           </button>
@@ -262,14 +265,11 @@ export const CountdownModal: React.FC<CountdownModalProps> = ({
                     onChange={e => setThemePreset(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-xs text-white focus:outline-none focus:border-emerald-500"
                   >
-                    <option value="doomsday">Avengers: Doomsday</option>
-                    <option value="ironman">Iron Man (Nanotech)</option>
-                    <option value="quantum">Quantum Realm</option>
-                    <option value="tva">TVA Temporal Loom</option>
-                    <option value="scarlet">Scarlet Witch (Chaos)</option>
-                    <option value="vibranium">Vibranium (Violet)</option>
-                    <option value="stark">Stark Holo-HUD</option>
-                    <option value="obsidian">Obsidian Diamond</option>
+                    {(Object.keys(CLOCK_PRESETS) as ClockStylePreset[]).map(key => (
+                      <option key={key} value={key}>
+                        {CLOCK_PRESETS[key].icon} {CLOCK_PRESETS[key].label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

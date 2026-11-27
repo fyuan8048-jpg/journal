@@ -12,6 +12,8 @@ interface BackgroundVideoControlsProps {
   onVolumeChange: (vol: number) => void;
   speed: number;
   onSpeedChange: (speed: number) => void;
+  isHudVisible?: boolean;
+  onHudHoverChange?: (hovering: boolean) => void;
 }
 
 export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = ({
@@ -24,6 +26,8 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
   onVolumeChange,
   speed,
   onSpeedChange,
+  isHudVisible = true,
+  onHudHoverChange,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -36,43 +40,49 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
   };
 
   return (
-    <div className="fixed bottom-4 left-4 z-40 flex flex-col items-start select-none transition-all duration-300">
+    <div
+      onMouseEnter={() => onHudHoverChange?.(true)}
+      onMouseLeave={() => onHudHoverChange?.(false)}
+      className={`fixed bottom-4 left-4 z-40 flex flex-col items-start select-none transition-all duration-500 motion-reduce:transition-none ${
+        isHudVisible
+          ? 'opacity-100 translate-y-0 pointer-events-auto'
+          : 'opacity-0 translate-y-2 pointer-events-none'
+      }`}
+      aria-hidden={!isHudVisible}
+    >
       <div
-        className={`p-2 rounded-2xl bg-black/80 border border-violet-500/40 backdrop-blur-xl shadow-[0_0_30px_rgba(139,92,246,0.25)] text-white transition-all duration-300 flex flex-col gap-2 ${
-          isExpanded ? 'w-72' : 'w-auto'
-        }`}
+        className={`p-1.5 ${
+          isExpanded ? 'rounded-2xl w-72 p-3' : 'rounded-full w-auto'
+        } bg-black/30 hover:bg-black/50 border border-white/10 hover:border-white/20 backdrop-blur-xl shadow-[0_8px_28px_rgba(0,0,0,0.4)] text-white transition-all duration-300 flex flex-col gap-2`}
       >
-        {/* Main Bar Header */}
-        <div className="flex items-center gap-2">
-          {/* Badge & Toggle Button */}
+        <div className="flex items-center gap-1">
           <button
             onClick={() => {
               setIsExpanded(!isExpanded);
               soundEngine.playUiClick();
             }}
             onMouseEnter={() => soundEngine.playUiHover()}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-violet-950/70 border border-violet-500/50 hover:bg-violet-900/80 transition-all text-violet-300 text-xs font-bold"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 transition-all text-white/90 text-xs font-medium"
             title="Toggle Background Motion Controls"
           >
-            <Video className="w-3.5 h-3.5 text-violet-400 animate-pulse" />
-            <span className="max-w-[100px] truncate text-[11px] uppercase tracking-wider font-mono">
-              Motion Art
+            <Video className="w-3.5 h-3.5 text-violet-300" />
+            <span className="max-w-[90px] truncate text-[10px] uppercase tracking-wider font-mono">
+              Motion
             </span>
             {isExpanded ? (
-              <ChevronDown className="w-3.5 h-3.5 text-violet-400" />
+              <ChevronDown className="w-3.5 h-3.5 text-white/60" />
             ) : (
-              <ChevronUp className="w-3.5 h-3.5 text-violet-400" />
+              <ChevronUp className="w-3.5 h-3.5 text-white/60" />
             )}
           </button>
 
-          {/* Mini Quick Actions (Visible when collapsed) */}
           <button
             onClick={() => {
               onTogglePlay();
               soundEngine.playUiClick();
             }}
             onMouseEnter={() => soundEngine.playUiHover()}
-            className="w-8 h-8 rounded-xl bg-white/10 hover:bg-violet-500 hover:text-black flex items-center justify-center transition-all text-white"
+            className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/90 hover:text-black flex items-center justify-center transition-all text-white"
             title={isPlaying ? 'Pause Background Video' : 'Play Background Video'}
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
@@ -84,10 +94,10 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
               soundEngine.playUiClick();
             }}
             onMouseEnter={() => soundEngine.playUiHover()}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all ${
+            className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
               isMuted
-                ? 'bg-rose-950/60 text-rose-400 hover:bg-rose-900'
-                : 'bg-white/10 text-white hover:bg-violet-500 hover:text-black'
+                ? 'bg-white/10 text-rose-300 hover:bg-white/20'
+                : 'bg-white/10 text-white hover:bg-white/90 hover:text-black'
             }`}
             title={isMuted ? 'Unmute Video Audio' : 'Mute Video Audio'}
           >
@@ -95,22 +105,19 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
           </button>
         </div>
 
-        {/* Expanded Controls Panel */}
         {isExpanded && (
-          <div className="pt-2 border-t border-white/10 flex flex-col gap-3 px-1 animate-fade-in text-xs">
-            {/* Title */}
+          <div className="pt-2 border-t border-white/10 flex flex-col gap-3 px-0.5 animate-fade-in text-xs">
             <div>
-              <p className="text-[10px] uppercase font-bold tracking-wider text-violet-400/80">
-                ACTIVE MOTION BACKGROUND
+              <p className="text-[10px] uppercase font-mono tracking-wider text-white/45">
+                Active Motion Artwork
               </p>
-              <p className="text-xs font-black text-white truncate drop-shadow">{title}</p>
+              <p className="text-xs font-semibold text-white truncate">{title}</p>
             </div>
 
-            {/* Volume Control */}
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] text-neutral-300">
                 <span className="flex items-center gap-1.5">
-                  <Volume2 className="w-3 h-3 text-violet-400" />
+                  <Volume2 className="w-3 h-3 text-violet-300" />
                   <span>Video Audio</span>
                 </span>
                 <span className="font-mono text-[10px] text-neutral-400">
@@ -124,22 +131,21 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
                 step="0.05"
                 value={isMuted ? 0 : volume}
                 onChange={e => onVolumeChange(parseFloat(e.target.value))}
-                className="w-full accent-violet-500 cursor-pointer h-1.5 bg-neutral-800 rounded-lg"
+                className="w-full accent-violet-400 cursor-pointer h-1.5 bg-white/15 rounded-lg"
               />
             </div>
 
-            {/* Playback Speed Control */}
             <div className="flex items-center justify-between pt-1">
               <span className="text-[11px] text-neutral-300 flex items-center gap-1.5">
-                <Gauge className="w-3 h-3 text-violet-400" />
+                <Gauge className="w-3 h-3 text-violet-300" />
                 <span>Playback Speed</span>
               </span>
               <button
                 onClick={cycleSpeed}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-violet-500 hover:text-black font-mono font-bold text-[10px] transition-all"
+                className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 font-mono font-bold text-[10px] transition-all"
                 title="Cycle Playback Rate"
               >
-                {speed}x Speed
+                {speed}x
               </button>
             </div>
           </div>

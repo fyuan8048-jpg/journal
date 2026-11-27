@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { calculateTimeRemaining, type TimeRemaining, padZero } from '../utils/countdown';
-import { type ClockTheme, buildTextShadow } from '../utils/themeAdapter';
+import { type ClockTheme, buildTextShadow, hexToRgba } from '../utils/themeAdapter';
 import { soundEngine } from '../audio/soundEngine';
 import confetti from 'canvas-confetti';
 import { Sparkles, Edit3 } from 'lucide-react';
@@ -15,170 +15,78 @@ interface CountdownDisplayProps {
   onOpenCustomizer?: () => void;
 }
 
-interface LiquidGlassPodProps {
+interface TimeUnitColumnProps {
   value: number;
   label: string;
   theme: ClockTheme;
-  isTickPulse: boolean;
-  onClick?: () => void;
+  digitFontSize: string;
+  labelColor: string;
+  digitSlotWidth: string;
+  digitTextShadow: string;
 }
 
 /**
- * LiquidGlassPod — Apple iOS 27 / visionOS luxury fluid refractive glass capsule.
- * Features:
- * - Fluid sizing that guarantees 100% containment inside the bigger dock block.
- * - Multi-layer frosted liquid glass optics with zero muddy fills.
- * - Dynamic cursor specular light sheen (liquid glare reflection).
- * - Tactile 3D tilt tracking (perspective rotateX / rotateY).
- * - Top crystal bevel horizon highlight.
- * - Second tick luminescence wave.
- * - Stationary tabular numbers (0px drift, razor sharp).
- * - Frosted pill unit badge with specular rim.
+ * TimeUnitColumn — Borderless editorial typography block for a single unit.
+ * Uses per-digit fixed `em` slots + `tabular-nums` so numbers never jitter
+ * and only changed digits animate with a subtle <170ms fade/slide.
  */
-const LiquidGlassPod: React.FC<LiquidGlassPodProps> = ({
+const TimeUnitColumn: React.FC<TimeUnitColumnProps> = ({
   value,
   label,
   theme,
-  isTickPulse,
-  onClick,
+  digitFontSize,
+  labelColor,
+  digitSlotWidth,
+  digitTextShadow,
 }) => {
-  const podRef = useRef<HTMLDivElement>(null);
-  const [mouseState, setMouseState] = useState({
-    x: 50,
-    y: 50,
-    rx: 0,
-    ry: 0,
-    active: false,
-  });
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!podRef.current) return;
-    const rect = podRef.current.getBoundingClientRect();
-    const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-    const rx = (py - 0.5) * -14; // 3D tilt rotation around X-axis
-    const ry = (px - 0.5) * 14;  // 3D tilt rotation around Y-axis
-    setMouseState({
-      x: px * 100,
-      y: py * 100,
-      rx,
-      ry,
-      active: true,
-    });
-  };
-
-  const handlePointerLeave = () => {
-    setMouseState({ x: 50, y: 50, rx: 0, ry: 0, active: false });
-  };
-
-  const handlePointerEnter = () => {
-    soundEngine.playUiHover();
-  };
-
-  const handleClick = () => {
-    soundEngine.playUiClick();
-    onClick?.();
-  };
-
-  const isLiquidTheme = theme.preset === 'liquid_glass';
-  const accentGlow = isLiquidTheme ? '#38bdf8' : (theme.primaryColor || '#e0f2fe');
+  const formatted = padZero(value);
+  const digits = formatted.split('');
 
   return (
     <div
-      ref={podRef}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
-      onPointerEnter={handlePointerEnter}
-      onClick={handleClick}
-      className="relative flex-1 min-w-0 w-full aspect-[3.6/5] sm:aspect-square md:aspect-[4/5] flex flex-col items-center justify-between select-none text-center p-2 xs:p-2.5 sm:p-3.5 md:p-4 lg:p-5 rounded-2xl sm:rounded-3xl bg-gradient-to-b from-white/[0.18] via-white/[0.08] to-white/[0.02] hover:from-white/[0.24] hover:via-white/[0.12] hover:to-white/[0.04] border border-white/35 hover:border-white/60 backdrop-blur-3xl shadow-[0_12px_32px_rgba(0,0,0,0.4),inset_0_1.5px_2px_rgba(255,255,255,0.6),inset_0_-1px_2px_rgba(0,0,0,0.25),inset_0_0_15px_rgba(255,255,255,0.06)] hover:shadow-[0_20px_45px_rgba(0,0,0,0.55),0_0_25px_rgba(255,255,255,0.25),inset_0_2px_3px_rgba(255,255,255,0.8)] cursor-pointer group transition-all duration-200 overflow-hidden"
-      style={{
-        opacity: theme.transparency,
-        transform: mouseState.active
-          ? `perspective(800px) rotateX(${mouseState.rx.toFixed(2)}deg) rotateY(${mouseState.ry.toFixed(2)}deg)`
-          : 'perspective(800px) rotateX(0deg) rotateY(0deg)',
-        transition: mouseState.active
-          ? 'transform 0.08s ease-out'
-          : 'transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease, border-color 0.3s ease, background 0.3s ease',
-      }}
-      title="Click to customize title, fonts, colors & themes"
+      className="flex flex-col items-center select-none shrink-0"
+      style={{ opacity: theme.transparency }}
     >
-      {/* 1. Specular Curved Top Rim Highlight (Apple molded crystal edge) */}
+      {/* First child in column establishes baseline for optical `:` alignment */}
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-white/90 to-transparent rounded-t-2xl sm:rounded-t-3xl z-20"
-        aria-hidden="true"
-      />
-
-      {/* 2. Prismatic Inner Bevel Line */}
-      <div
-        className="pointer-events-none absolute inset-[1px] rounded-[1rem] sm:rounded-[1.5rem] border border-white/10 z-15"
-        aria-hidden="true"
-      />
-
-      {/* 3. Bottom Subtle Shadow Groove */}
-      <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] bg-gradient-to-r from-transparent via-black/40 to-transparent rounded-b-2xl sm:rounded-b-3xl z-20"
-        aria-hidden="true"
-      />
-
-      {/* 4. Dynamic Cursor Specular Sheen (Liquid Glass Glare) */}
-      <div
-        className="pointer-events-none absolute inset-0 rounded-2xl sm:rounded-3xl transition-opacity duration-300 z-10"
+        className="inline-flex items-baseline justify-center tabular-nums leading-[0.95] transition-colors duration-500 motion-reduce:transition-none"
         style={{
-          opacity: mouseState.active ? 1 : 0,
-          background: `radial-gradient(180px circle at ${mouseState.x}% ${mouseState.y}%, rgba(255, 255, 255, 0.38), transparent 70%)`,
-        }}
-        aria-hidden="true"
-      />
-
-      {/* 5. Second Tick Fluid Refraction Shimmer */}
-      <div
-        className={`pointer-events-none absolute inset-0 rounded-2xl sm:rounded-3xl transition-opacity duration-200 z-10 ${
-          isTickPulse
-            ? 'opacity-60 bg-gradient-to-tr from-cyan-400/20 via-white/35 to-emerald-400/15'
-            : 'opacity-0'
-        }`}
-        aria-hidden="true"
-      />
-
-      {/* 6. Stationary Tabular Numerals (ZERO Drift / Jitter) */}
-      <div
-        className="flex items-center justify-center w-full my-auto z-20 overflow-hidden"
-        style={{
-          transform: `scale(${theme.scale})`,
-          transformOrigin: 'center center',
+          fontFamily: theme.fontFamily,
+          fontWeight: theme.fontWeight,
+          fontSize: digitFontSize,
+          letterSpacing: theme.letterSpacing,
+          color: theme.digitColor || '#ffffff',
+          fontVariantNumeric: 'tabular-nums',
+          textShadow: digitTextShadow,
         }}
       >
-        <span
-          className="text-2xl xs:text-3xl sm:text-3xl md:text-4xl lg:text-5xl xl:text-6xl font-black tracking-tight tabular-nums block w-full text-center select-none leading-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.8)]"
-          style={{
-            fontFamily: theme.fontFamily,
-            color: '#ffffff',
-            fontVariantNumeric: 'tabular-nums',
-            textShadow: buildTextShadow(
-              accentGlow,
-              theme.brightness,
-              theme.shadowStyle,
-              theme.shadowBlur,
-              theme.shadowOpacity
-            ),
-          }}
-        >
-          {padZero(value)}
-        </span>
+        {digits.map((ch, idx) => (
+          <span
+            key={`${idx}-${ch}`}
+            className="inline-block text-center animate-digit-tick"
+            style={{ width: digitSlotWidth }}
+          >
+            {ch}
+          </span>
+        ))}
       </div>
 
-      {/* 7. Liquid Frosted Unit Pill Badge */}
-      <div className="mt-1 xs:mt-1.5 sm:mt-2 px-1.5 xs:px-2 sm:px-3 py-0.5 rounded-full bg-white/[0.12] group-hover:bg-white/[0.22] border border-white/25 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.3)] transition-all duration-200 z-20">
-        <span
-          className="text-[7.5px] xs:text-[8.5px] sm:text-[9.5px] md:text-xs font-mono font-black uppercase tracking-widest block transition-colors drop-shadow-sm"
-          style={{
-            fontFamily: theme.fontFamily,
-            color: isLiquidTheme ? '#e0f2fe' : (theme.primaryColor || '#ffffff'),
-          }}
-        >
-          {label}
-        </span>
-      </div>
+      {/* Editorial uppercase unit label cleanly aligned beneath digits */}
+      <span
+        className="block uppercase font-semibold select-none transition-colors duration-500 motion-reduce:transition-none"
+        style={{
+          fontFamily: theme.titleFontFamily || theme.fontFamily,
+          fontSize: 'clamp(0.5rem, 0.92vw, 0.82rem)',
+          letterSpacing: '0.2em',
+          paddingLeft: '0.2em', // optical centering offset for wide tracking
+          marginTop: 'clamp(0.35rem, 0.9vw, 0.75rem)',
+          color: labelColor,
+          opacity: 0.7,
+          textShadow: '0 1px 4px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35)',
+        }}
+      >
+        {label}
+      </span>
     </div>
   );
 };
@@ -193,33 +101,30 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
   onOpenCustomizer,
 }) => {
   const [time, setTime] = useState<TimeRemaining>(() => calculateTimeRemaining(targetDate, includeYears));
-  const [isTickPulse, setIsTickPulse] = useState(false);
   const [showCompletionOverlay, setShowCompletionOverlay] = useState(false);
   const prevSecondsRef = useRef<number>(time.seconds);
   const confettiTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    confettiTriggeredRef.current = false;
+    setTime(calculateTimeRemaining(targetDate, includeYears));
+  }, [targetDate, includeYears]);
 
   useEffect(() => {
     const timer = setInterval(() => {
       const remaining = calculateTimeRemaining(targetDate, includeYears);
       setTime(remaining);
 
-      // Check if second changed
       if (remaining.seconds !== prevSecondsRef.current) {
         prevSecondsRef.current = remaining.seconds;
         soundEngine.playTick();
-
-        // Visual pulse feedback on tick
-        setIsTickPulse(true);
-        setTimeout(() => setIsTickPulse(false), 120);
       }
 
-      // Check cinematic zero-hour completion!
       if (remaining.isComplete && !confettiTriggeredRef.current) {
         confettiTriggeredRef.current = true;
         setShowCompletionOverlay(true);
         soundEngine.playCinematicArrivalFanfare();
 
-        // Multi-stage multiversal fireworks
         confetti({
           particleCount: 150,
           spread: 90,
@@ -240,48 +145,58 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
     return () => clearInterval(timer);
   }, [targetDate, includeYears, onGlitch]);
 
-  const isLiquidTheme = theme.preset === 'liquid_glass';
-  const separatorColor = isLiquidTheme ? '#ffffff' : (theme.separatorColor || '#ffffff');
+  const scale = Math.max(0.55, Math.min(1.6, theme.scale || 1));
+  const baseDigitClamp = includeYears
+    ? 'clamp(1.65rem, 6.2vw, 7.25rem)'
+    : 'clamp(2.05rem, 7.6vw, 8.25rem)';
+  const digitFontSize = `calc(${baseDigitClamp} * ${scale})`;
+  const separatorFontSize = `calc(${baseDigitClamp} * ${(scale * 0.64).toFixed(3)})`;
 
-  // Liquid Glass Dual Droplet Separator
+  // Calibrated per-font fixed digit slot advance width (eliminates 0.00px horizontal jitter)
+  const digitSlotWidth =
+    theme.fontFamily === 'Orbitron'
+      ? '0.70em'
+      : theme.fontFamily === 'Share Tech Mono'
+      ? '0.56em'
+      : theme.fontFamily === 'Cormorant Garamond'
+      ? '0.56em'
+      : theme.fontFamily === 'Cinzel'
+      ? '0.64em'
+      : '0.62em';
+
+  const digitTextShadow = buildTextShadow(
+    theme.primaryColor,
+    theme.brightness,
+    theme.shadowStyle,
+    theme.shadowBlur,
+    theme.shadowOpacity
+  );
+
+  const labelColor = theme.primaryColor || '#e2e8f0';
+
   const renderSeparator = () => (
-    <div
-      className="hidden sm:flex flex-col justify-center items-center pb-3 xs:pb-4 sm:pb-6 md:pb-8 px-0.5 xs:px-1 shrink-0 text-center select-none"
-      style={{ opacity: theme.transparency }}
+    <span
+      aria-hidden="true"
+      className="select-none shrink-0 font-normal leading-none transition-colors duration-500 motion-reduce:transition-none"
+      style={{
+        fontFamily: theme.fontFamily,
+        fontSize: separatorFontSize,
+        color: theme.separatorColor || theme.digitColor || '#ffffff',
+        opacity: Math.max(0.15, Math.min(0.52, 0.46 * theme.transparency)),
+        transform: 'translateY(-0.1em)',
+        textShadow: `0 2px 6px rgba(0, 0, 0, 0.42), 0 8px 20px ${hexToRgba(theme.primaryColor, 0.16)}`,
+      }}
     >
-      <div className="flex flex-col items-center gap-1.5 xs:gap-2 sm:gap-3">
-        <span
-          className={`w-1.5 h-1.5 xs:w-2 xs:h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-white/60 backdrop-blur-md transition-all duration-200 ${
-            isTickPulse
-              ? 'bg-white scale-125 shadow-[0_0_16px_rgba(255,255,255,1),0_0_24px_rgba(56,189,248,0.8)]'
-              : 'bg-white/70 scale-100 shadow-[0_0_8px_rgba(255,255,255,0.5)]'
-          }`}
-          style={{
-            borderColor: separatorColor,
-            backgroundColor: isTickPulse ? '#ffffff' : separatorColor,
-          }}
-        />
-        <span
-          className={`w-1.5 h-1.5 xs:w-2 xs:h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-white/60 backdrop-blur-md transition-all duration-200 ${
-            isTickPulse
-              ? 'bg-white scale-125 shadow-[0_0_16px_rgba(255,255,255,1),0_0_24px_rgba(56,189,248,0.8)]'
-              : 'bg-white/70 scale-100 shadow-[0_0_8px_rgba(255,255,255,0.5)]'
-          }`}
-          style={{
-            borderColor: separatorColor,
-            backgroundColor: isTickPulse ? '#ffffff' : separatorColor,
-          }}
-        />
-      </div>
-    </div>
+      :
+    </span>
   );
 
   return (
-    <div className="flex flex-col items-center justify-center text-center px-2 sm:px-4 py-2 sm:py-4 z-10 w-full max-w-7xl mx-auto pointer-events-none no-scrollbar overflow-visible">
-      {/* Event Header Banner (Liquid glass card, clickable to edit) */}
+    <div className="flex flex-col items-center justify-center text-center px-3 sm:px-6 z-10 w-full max-w-7xl mx-auto pointer-events-none">
+      {/* Minimal Borderless Event Header (Generous negative space, click to customize) */}
       <div
         onClick={onOpenCustomizer}
-        className={`mb-3 sm:mb-6 animate-fade-in pointer-events-auto transition-all duration-300 ${
+        className={`mb-5 sm:mb-8 md:mb-10 pointer-events-auto transition-all duration-300 motion-reduce:transition-none ${
           onOpenCustomizer ? 'cursor-pointer group relative inline-flex flex-col items-center' : ''
         }`}
         style={{
@@ -289,32 +204,19 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
           transform: `scale(${theme.titleScale})`,
           transformOrigin: 'center center',
         }}
-        title={onOpenCustomizer ? 'Click to edit clock title, schedule & styling' : undefined}
+        title={onOpenCustomizer ? 'Click to customize timer title, schedule & styling' : undefined}
       >
-        {/* iOS Liquid Glass Pill Badge */}
-        <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-1 rounded-full bg-white/[0.1] hover:bg-white/[0.18] border border-white/25 backdrop-blur-2xl shadow-[0_8px_20px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.4)] mb-2 sm:mb-3 transition-all duration-300 group-hover:scale-105">
-          <Sparkles className="w-3.5 h-3.5 text-cyan-300 animate-pulse" />
-          <span className="text-[10px] sm:text-[11px] font-mono font-bold tracking-widest uppercase text-cyan-100 drop-shadow-sm">
-            Liquid Glass • iOS 27
-          </span>
-          {onOpenCustomizer && (
-            <span className="text-[9px] text-white/60 group-hover:text-emerald-300 ml-1 font-mono transition-colors">
-              • Edit
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center justify-center gap-2 sm:gap-3">
+        <div className="relative inline-flex items-center justify-center">
           <h1
-            className="text-2xl sm:text-4xl md:text-5xl lg:text-6xl font-black tracking-wider uppercase mb-1 transition-all drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)]"
+            className="text-lg xs:text-xl sm:text-2xl md:text-3xl lg:text-4xl font-bold tracking-[0.18em] sm:tracking-[0.22em] uppercase transition-colors duration-500 motion-reduce:transition-none"
             style={{
               fontFamily: theme.titleFontFamily || theme.fontFamily,
               color: theme.titleColor || '#ffffff',
               textShadow: buildTextShadow(
                 theme.titleColor || theme.primaryColor,
-                theme.titleBrightness,
-                theme.shadowStyle,
-                theme.shadowBlur,
+                Math.min(2.2, theme.titleBrightness),
+                theme.shadowStyle === 'hard' ? 'hard' : 'ambient',
+                Math.max(8, Math.round(theme.shadowBlur * 0.75)),
                 theme.shadowOpacity
               ),
             }}
@@ -323,198 +225,114 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
           </h1>
 
           {onOpenCustomizer && (
-            <span className="opacity-0 group-hover:opacity-100 transition-all p-1.5 rounded-xl bg-white/15 border border-white/30 text-cyan-200 hover:text-white shadow-lg -mt-1 backdrop-blur-md">
-              <Edit3 className="w-4 h-4 sm:w-5 sm:h-5" />
-            </span>
+            <Edit3
+              className="w-3.5 h-3.5 sm:w-4 sm:h-4 opacity-0 group-hover:opacity-75 transition-opacity duration-200 absolute -right-5 sm:-right-6 text-white/80 drop-shadow"
+              aria-hidden="true"
+            />
           )}
         </div>
 
-        <p
-          className="text-[11px] sm:text-xs md:text-sm font-bold tracking-widest uppercase max-w-2xl mx-auto transition-all group-hover:opacity-90 drop-shadow-md"
-          style={{
-            fontFamily: theme.titleFontFamily || theme.fontFamily,
-            color: isLiquidTheme ? '#e0f2fe' : theme.primaryColor,
-            textShadow: buildTextShadow(
-              theme.primaryColor,
-              Math.min(1.5, theme.titleBrightness),
-              theme.shadowStyle,
-              Math.max(6, Math.round(theme.shadowBlur * 0.6)),
-              theme.shadowOpacity
-            ),
-          }}
-        >
-          {subtitle}
-        </p>
+        {subtitle && (
+          <p
+            className="mt-1.5 sm:mt-2 text-[10px] sm:text-xs font-semibold tracking-[0.2em] sm:tracking-[0.24em] uppercase max-w-xl mx-auto transition-colors duration-500 motion-reduce:transition-none"
+            style={{
+              fontFamily: theme.titleFontFamily || theme.fontFamily,
+              color: theme.primaryColor,
+              opacity: 0.78,
+              textShadow: '0 1px 6px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            {subtitle}
+          </p>
+        )}
       </div>
 
-      {/* Main Countdown Display — Floating Liquid Glass Dock Container (100% CONTAINED, Zero Spill, Zero Scrollbars) */}
-      <div className="relative w-full max-w-5xl mx-auto p-3 xs:p-4 sm:p-5 md:p-6 lg:p-7 rounded-[2rem] sm:rounded-[2.5rem] md:rounded-[3rem] bg-gradient-to-b from-white/[0.12] via-white/[0.04] to-black/[0.25] backdrop-blur-3xl border border-white/30 shadow-[0_30px_90px_rgba(0,0,0,0.55),inset_0_1.5px_2px_rgba(255,255,255,0.4),inset_0_-1.5px_2px_rgba(0,0,0,0.3)] pointer-events-auto no-scrollbar overflow-hidden">
-        {/* Top Horizon Bevel Reflection Beam */}
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-white/85 to-transparent rounded-t-[2rem] sm:rounded-t-[3rem] z-20"
-          aria-hidden="true"
+      {/* Single Horizontal Row — Raw, Borderless Editorial Typography */}
+      <div
+        className="flex flex-nowrap items-baseline justify-center w-full max-w-full select-none pointer-events-none"
+        style={{
+          gap: includeYears
+            ? 'clamp(0.35rem, 1.5vw, 1.5rem)'
+            : 'clamp(0.45rem, 2.1vw, 2rem)',
+        }}
+        role="timer"
+        aria-label={`${title} countdown`}
+      >
+        {includeYears && (
+          <>
+            <TimeUnitColumn
+              value={time.years}
+              label="YRS"
+              theme={theme}
+              digitFontSize={digitFontSize}
+              labelColor={labelColor}
+              digitSlotWidth={digitSlotWidth}
+              digitTextShadow={digitTextShadow}
+            />
+            {renderSeparator()}
+          </>
+        )}
+
+        <TimeUnitColumn
+          value={time.months}
+          label="MOS"
+          theme={theme}
+          digitFontSize={digitFontSize}
+          labelColor={labelColor}
+          digitSlotWidth={digitSlotWidth}
+          digitTextShadow={digitTextShadow}
         />
+        {renderSeparator()}
 
-        {/* 1. TABLET & DESKTOP LAYOUT (Seamless 1-Row Panoramic Glass Bar) */}
-        <div className="hidden sm:flex items-center justify-between w-full gap-1 sm:gap-2 md:gap-3 lg:gap-4 select-none no-scrollbar">
-          {includeYears && (
-            <>
-              <LiquidGlassPod
-                value={time.years}
-                label="Years"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              {renderSeparator()}
-            </>
-          )}
+        <TimeUnitColumn
+          value={time.days}
+          label="DAYS"
+          theme={theme}
+          digitFontSize={digitFontSize}
+          labelColor={labelColor}
+          digitSlotWidth={digitSlotWidth}
+          digitTextShadow={digitTextShadow}
+        />
+        {renderSeparator()}
 
-          <LiquidGlassPod
-            value={time.months}
-            label="Months"
-            theme={theme}
-            isTickPulse={isTickPulse}
-            onClick={onOpenCustomizer}
-          />
-          {renderSeparator()}
+        <TimeUnitColumn
+          value={time.hours}
+          label="HRS"
+          theme={theme}
+          digitFontSize={digitFontSize}
+          labelColor={labelColor}
+          digitSlotWidth={digitSlotWidth}
+          digitTextShadow={digitTextShadow}
+        />
+        {renderSeparator()}
 
-          <LiquidGlassPod
-            value={time.days}
-            label="Days"
-            theme={theme}
-            isTickPulse={isTickPulse}
-            onClick={onOpenCustomizer}
-          />
-          {renderSeparator()}
+        <TimeUnitColumn
+          value={time.minutes}
+          label="MIN"
+          theme={theme}
+          digitFontSize={digitFontSize}
+          labelColor={labelColor}
+          digitSlotWidth={digitSlotWidth}
+          digitTextShadow={digitTextShadow}
+        />
+        {renderSeparator()}
 
-          <LiquidGlassPod
-            value={time.hours}
-            label="Hours"
-            theme={theme}
-            isTickPulse={isTickPulse}
-            onClick={onOpenCustomizer}
-          />
-          {renderSeparator()}
-
-          <LiquidGlassPod
-            value={time.minutes}
-            label="Minutes"
-            theme={theme}
-            isTickPulse={isTickPulse}
-            onClick={onOpenCustomizer}
-          />
-          {renderSeparator()}
-
-          <LiquidGlassPod
-            value={time.seconds}
-            label="Seconds"
-            theme={theme}
-            isTickPulse={isTickPulse}
-            onClick={onOpenCustomizer}
-          />
-        </div>
-
-        {/* 2. MOBILE PHONE APP LAYOUT (Crisp 3x2 Grid — 100% Contained, Huge Legible Digits) */}
-        <div className="sm:hidden grid grid-cols-3 gap-2 w-full select-none no-scrollbar">
-          {includeYears ? (
-            <>
-              {/* Row 1: Years, Months, Days */}
-              <LiquidGlassPod
-                value={time.years}
-                label="Years"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              <LiquidGlassPod
-                value={time.months}
-                label="Months"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              <LiquidGlassPod
-                value={time.days}
-                label="Days"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              {/* Row 2: Hours, Minutes, Seconds */}
-              <LiquidGlassPod
-                value={time.hours}
-                label="Hours"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              <LiquidGlassPod
-                value={time.minutes}
-                label="Minutes"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              <LiquidGlassPod
-                value={time.seconds}
-                label="Seconds"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-            </>
-          ) : (
-            <>
-              {/* Row 1: Months, Days (Centered in 2 Columns) */}
-              <div className="col-span-3 grid grid-cols-2 gap-2">
-                <LiquidGlassPod
-                  value={time.months}
-                  label="Months"
-                  theme={theme}
-                  isTickPulse={isTickPulse}
-                  onClick={onOpenCustomizer}
-                />
-                <LiquidGlassPod
-                  value={time.days}
-                  label="Days"
-                  theme={theme}
-                  isTickPulse={isTickPulse}
-                  onClick={onOpenCustomizer}
-                />
-              </div>
-              {/* Row 2: Hours, Minutes, Seconds (3 Columns) */}
-              <LiquidGlassPod
-                value={time.hours}
-                label="Hours"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              <LiquidGlassPod
-                value={time.minutes}
-                label="Minutes"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-              <LiquidGlassPod
-                value={time.seconds}
-                label="Seconds"
-                theme={theme}
-                isTickPulse={isTickPulse}
-                onClick={onOpenCustomizer}
-              />
-            </>
-          )}
-        </div>
+        <TimeUnitColumn
+          value={time.seconds}
+          label="SEC"
+          theme={theme}
+          digitFontSize={digitFontSize}
+          labelColor={labelColor}
+          digitSlotWidth={digitSlotWidth}
+          digitTextShadow={digitTextShadow}
+        />
       </div>
 
-      {/* Cinematic End / Completion Overlay */}
+      {/* Zero-Hour Completion Overlay */}
       {showCompletionOverlay && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in pointer-events-auto">
-          <div className="max-w-md w-full p-8 rounded-3xl bg-neutral-950 border-2 border-emerald-500 shadow-[0_0_50px_rgba(0,255,136,0.5)] text-center text-white space-y-4 animate-scale-up">
-            <div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-500 flex items-center justify-center mx-auto text-emerald-400">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in pointer-events-auto">
+          <div className="max-w-md w-full p-8 rounded-3xl bg-neutral-950/95 border border-emerald-500/50 shadow-[0_0_50px_rgba(0,255,136,0.35)] text-center text-white space-y-4 animate-scale-up">
+            <div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-500/50 flex items-center justify-center mx-auto text-emerald-400">
               <Sparkles className="w-8 h-8 animate-pulse" />
             </div>
 

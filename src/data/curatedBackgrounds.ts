@@ -280,7 +280,7 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     isYouTube: true,
     youTubeId: 'iaVmsp7dU1Y',
     videoUrl: 'https://www.youtube.com/watch?v=iaVmsp7dU1Y',
-    imageUrl: 'https://img.youtube.com/vi/iaVmsp7dU1Y/hqdefault.jpg',
+    imageUrl: 'https://img.youtube.com/vi/iaVmsp7dU1Y/maxresdefault.jpg',
     artistCredit: 'Visualdon (YouTube 4K)',
     description: 'Ultra HD 4K flyover across a sprawling futuristic neon metropolis.',
     palette: { primary: '#ec4899', secondary: '#be123c', glowColor: 'rgba(236, 72, 153, 0.65)', badgeBg: 'rgba(190, 18, 60, 0.3)', accentHex: '#ec4899' }
@@ -293,7 +293,7 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     isYouTube: true,
     youTubeId: 'beW6KCQ90Qc',
     videoUrl: 'https://www.youtube.com/watch?v=beW6KCQ90Qc',
-    imageUrl: 'https://img.youtube.com/vi/beW6KCQ90Qc/hqdefault.jpg',
+    imageUrl: 'https://img.youtube.com/vi/beW6KCQ90Qc/maxresdefault.jpg',
     artistCredit: 'Visualdon (YouTube 4K)',
     description: 'A mind-bending flight through an interstellar wormhole across Battleworld.',
     palette: { primary: '#c084fc', secondary: '#7e22ce', glowColor: 'rgba(192, 132, 252, 0.65)', badgeBg: 'rgba(126, 34, 206, 0.3)', accentHex: '#c084fc' }
@@ -306,7 +306,7 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     isYouTube: true,
     youTubeId: 'cWuzJBboQyE',
     videoUrl: 'https://www.youtube.com/watch?v=cWuzJBboQyE',
-    imageUrl: 'https://img.youtube.com/vi/cWuzJBboQyE/hqdefault.jpg',
+    imageUrl: 'https://img.youtube.com/vi/cWuzJBboQyE/maxresdefault.jpg',
     artistCredit: 'Visualdon (YouTube 4K)',
     description: 'Infinite drifting astronaut through deep space nebulae and sparkling starlight.',
     palette: { primary: '#38bdf8', secondary: '#0284c7', glowColor: 'rgba(56, 189, 248, 0.65)', badgeBg: 'rgba(2, 132, 199, 0.3)', accentHex: '#38bdf8' }
@@ -319,7 +319,7 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     isYouTube: true,
     youTubeId: '3OMTNGrk9EQ',
     videoUrl: 'https://www.youtube.com/watch?v=3OMTNGrk9EQ',
-    imageUrl: 'https://img.youtube.com/vi/3OMTNGrk9EQ/hqdefault.jpg',
+    imageUrl: 'https://img.youtube.com/vi/3OMTNGrk9EQ/maxresdefault.jpg',
     artistCredit: 'Visualdon (YouTube 4K 60fps)',
     description: 'Retro futuristic highway drive through neon grids and cyber cityscapes.',
     palette: { primary: '#f43f5e', secondary: '#be123c', glowColor: 'rgba(244, 63, 94, 0.65)', badgeBg: 'rgba(190, 18, 60, 0.3)', accentHex: '#f43f5e' }
@@ -332,7 +332,7 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     isYouTube: true,
     youTubeId: 'L_LUpnjgPso',
     videoUrl: 'https://www.youtube.com/watch?v=L_LUpnjgPso',
-    imageUrl: 'https://img.youtube.com/vi/L_LUpnjgPso/hqdefault.jpg',
+    imageUrl: 'https://img.youtube.com/vi/L_LUpnjgPso/maxresdefault.jpg',
     artistCredit: 'Ambient Hearth Vault',
     description: 'Crackling warm hearth fire inside the stone halls of Castle Doomstadt.',
     palette: { primary: '#f59e0b', secondary: '#b45309', glowColor: 'rgba(245, 158, 11, 0.65)', badgeBg: 'rgba(180, 83, 9, 0.3)', accentHex: '#f59e0b' }

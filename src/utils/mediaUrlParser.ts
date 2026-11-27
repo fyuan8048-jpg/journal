@@ -207,7 +207,25 @@ export function buildYouTubeEmbedUrl(
 }
 
 /**
- * Sends a command to an embedded YouTube iframe via postMessage with listening handshake
+ * Sends the initial listening handshake so YouTube's embed posts onReady / state events.
+ */
+export function sendYouTubeListening(iframe: HTMLIFrameElement | null) {
+  if (!iframe || !iframe.contentWindow) return;
+  try {
+    iframe.contentWindow.postMessage(
+      JSON.stringify({
+        event: 'listening',
+        channel: 'widget',
+      }),
+      '*'
+    );
+  } catch (err) {
+    console.warn('Failed to send YouTube listening handshake:', err);
+  }
+}
+
+/**
+ * Sends a command to an embedded YouTube iframe via postMessage
  */
 export function sendYouTubeCommand(
   iframe: HTMLIFrameElement | null,
@@ -216,19 +234,11 @@ export function sendYouTubeCommand(
 ) {
   if (!iframe || !iframe.contentWindow) return;
   try {
-    // 1. Send the command
     iframe.contentWindow.postMessage(
       JSON.stringify({
         event: 'command',
         func,
         args,
-      }),
-      '*'
-    );
-    // 2. Also send listening handshake to ensure YouTube acknowledges parent listener
-    iframe.contentWindow.postMessage(
-      JSON.stringify({
-        event: 'listening',
       }),
       '*'
     );

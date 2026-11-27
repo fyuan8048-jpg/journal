@@ -44,6 +44,8 @@ interface CollectionsVaultModalProps {
   onUpdateCustomSettings?: (settings: ClockCustomSettings) => void;
   currentTrack: MusicTrack;
   onSelectMusicTrack: (track: MusicTrack) => void;
+  isMusicPlaying?: boolean;
+  onToggleMusicPlay?: () => void;
   onShowToast: (message: string) => void;
 }
 
@@ -58,6 +60,8 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
   onUpdateCustomSettings,
   currentTrack,
   onSelectMusicTrack,
+  isMusicPlaying = false,
+  onToggleMusicPlay,
   onShowToast,
 }) => {
   const {
@@ -338,7 +342,6 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
 
     addCustomMusicTrack(newTrack);
     onSelectMusicTrack(newTrack);
-    soundEngine.playTrack(newTrack);
 
     onShowToast(`♪ Saved "${title}" to your Soundtracks folder!`);
     soundEngine.playSuccessCheck();
@@ -401,7 +404,6 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
     const track = allMusicTracks[index];
     if (track) {
       onSelectMusicTrack(track);
-      soundEngine.playTrack(track);
       onShowToast(`♪ Playing: ${track.title}`);
     }
   };
@@ -597,7 +599,7 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
 
             <GlassFolder
               label="Soundtracks"
-              meta={currentTrack?.title ? `Playing: ${currentTrack.title.slice(0, 18)}…` : 'Music Scores'}
+              meta={currentTrack?.title ? `${isMusicPlaying ? 'Playing' : 'Selected'}: ${currentTrack.title.slice(0, 18)}…` : 'Music Scores'}
               tone="light"
               art="aurora"
               seed={7}
@@ -616,14 +618,17 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
                   onSelect: () => {
                     const rnd = allMusicTracks[Math.floor(Math.random() * allMusicTracks.length)];
                     onSelectMusicTrack(rnd);
-                    soundEngine.playTrack(rnd);
                     onShowToast(`♪ Playing: ${rnd.title}`);
                   },
                 },
                 {
-                  label: 'Toggle Music Play/Pause',
+                  label: isMusicPlaying ? 'Pause Music' : 'Play Music',
                   onSelect: () => {
-                    soundEngine.toggleMusic();
+                    if (onToggleMusicPlay) {
+                      onToggleMusicPlay();
+                    } else {
+                      soundEngine.toggleMusic();
+                    }
                   },
                 },
               ]}

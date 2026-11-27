@@ -46,9 +46,9 @@ export const BUILTIN_MUSIC_TRACKS: MusicTrack[] = [
     id: 'marvel-lofi-chill',
     title: 'Marvel Lofi Radio: Beats to Relax / Study',
     artist: 'Lofi Girl 24/7 (YouTube)',
-    url: 'https://www.youtube.com/watch?v=5qap5aO4i9A',
+    url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
     isYouTube: true,
-    youTubeId: '5qap5aO4i9A',
+    youTubeId: 'jfKfPfyJRdk',
   },
   {
     id: 'cyberpunk-synthwave-stream',
@@ -69,7 +69,9 @@ export const BUILTIN_MUSIC_TRACKS: MusicTrack[] = [
 ];
 
 class SoundEngine {
+  private static readonly SYNTH_MUSIC_GAIN_SCALE = 0.42;
   private ctx: AudioContext | null = null;
+  private autoResumeAttached: boolean = false;
 
   // Channel 1: Clock Ticking
   private clockVolume: number = 0.6; // 0.0 to 1.0
@@ -83,13 +85,35 @@ class SoundEngine {
   private bgMusicMedia: HTMLMediaElement | null = null;
   private currentTrack: MusicTrack = BUILTIN_MUSIC_TRACKS[0];
   private isMusicPlaying: boolean = false;
+  private trackGeneration: number = 0;
   private synthMusicNodes: { oscs: OscillatorNode[]; gain: GainNode } | null = null;
 
   // Ambient Drone (linked to music or independent)
-  private droneGain: GainNode | null = null;
+  private droneNodes: { oscs: OscillatorNode[]; gain: GainNode } | null = null;
   private isDroneActive: boolean = false;
 
+  private attachAutoResume() {
+    if (this.autoResumeAttached || typeof window === 'undefined') return;
+    this.autoResumeAttached = true;
+
+    const handleFirstGesture = () => {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (this.bgMusicMedia && this.isMusicPlaying && this.bgMusicMedia.paused) {
+        this.bgMusicMedia.play().catch(() => {});
+      }
+      if (this.isDroneActive && !this.droneNodes) {
+        this.startDrone();
+      }
+    };
+
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true, capture: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true, capture: true });
+  }
+
   public init() {
+    this.attachAutoResume();
     if (!this.ctx) {
       try {
         const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -97,8 +121,9 @@ class SoundEngine {
       } catch (e) {
         console.warn('Web Audio not available:', e);
       }
-    } else if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
     }
   }
 
@@ -156,7 +181,14 @@ class SoundEngine {
       this.bgMusicMedia.volume = this.musicVolume;
     }
     if (this.synthMusicNodes && this.ctx && !this.isMusicMuted) {
-      this.synthMusicNodes.gain.gain.setTargetAtTime(this.musicVolume * 0.2, this.ctx.currentTime, 0.05);
+      this.synthMusicNodes.gain.gain.setTargetAtTime(
+        this.musicVolume * SoundEngine.SYNTH_MUSIC_GAIN_SCALE,
+        this.ctx.currentTime,
+        0.05
+      );
+    }
+    if (this.droneNodes && this.ctx && !this.isMusicMuted) {
+      this.droneNodes.gain.gain.setTargetAtTime(this.musicVolume * 0.16, this.ctx.currentTime, 0.05);
     }
   }
 
@@ -170,7 +202,14 @@ class SoundEngine {
       this.bgMusicMedia.muted = muted;
     }
     if (this.synthMusicNodes && this.ctx) {
-      this.synthMusicNodes.gain.gain.setTargetAtTime(muted ? 0 : this.musicVolume * 0.2, this.ctx.currentTime, 0.05);
+      this.synthMusicNodes.gain.gain.setTargetAtTime(
+        muted ? 0 : this.musicVolume * SoundEngine.SYNTH_MUSIC_GAIN_SCALE,
+        this.ctx.currentTime,
+        0.05
+      );
+    }
+    if (this.droneNodes && this.ctx) {
+      this.droneNodes.gain.gain.setTargetAtTime(muted ? 0 : this.musicVolume * 0.16, this.ctx.currentTime, 0.05);
     }
   }
 
@@ -395,15 +434,21 @@ class SoundEngine {
   public playTrack(track: MusicTrack) {
     this.stopMusic();
     this.currentTrack = track;
+    this.isMusicPlaying = true;
+    this.trackGeneration += 1;
+    const generation = this.trackGeneration;
     this.init();
 
     if (track.url.startsWith('synthetic:')) {
-      this.startSyntheticTrack(track.url);
+      void this.startSyntheticTrack(track.url, generation);
     } else if (track.isYouTube) {
       // YouTube tracks are rendered and controlled via YouTube IFrame in React
-      this.isMusicPlaying = true;
       return;
     } else {
+      if (!track.url) {
+        console.warn('Cannot play track with empty media URL:', track.title);
+        return;
+      }
       try {
         if (track.isVideo) {
           const video = document.createElement('video');
@@ -439,7 +484,6 @@ class SoundEngine {
         console.warn('Failed to start media track:', e);
       }
     }
-    this.isMusicPlaying = true;
   }
 
   public toggleMusic() {
@@ -452,6 +496,7 @@ class SoundEngine {
   }
 
   public pauseMusic() {
+    this.trackGeneration += 1;
     this.stopMusic();
     this.isMusicPlaying = false;
   }
@@ -461,19 +506,20 @@ class SoundEngine {
       try {
         this.bgMusicMedia.pause();
         this.bgMusicMedia.currentTime = 0;
+        this.bgMusicMedia.removeAttribute('src');
         this.bgMusicMedia = null;
       } catch {}
     }
     if (this.synthMusicNodes && this.ctx) {
       try {
-        this.synthMusicNodes.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.2);
+        this.synthMusicNodes.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12);
         const nodes = this.synthMusicNodes;
         setTimeout(() => {
           nodes.oscs.forEach(o => {
             try { o.stop(); o.disconnect(); } catch {}
           });
-          nodes.gain.disconnect();
-        }, 250);
+          try { nodes.gain.disconnect(); } catch {}
+        }, 220);
         this.synthMusicNodes = null;
       } catch {
         this.synthMusicNodes = null;
@@ -482,84 +528,109 @@ class SoundEngine {
     this.isMusicPlaying = false;
   }
 
-  private startSyntheticTrack(type: string) {
+  private async startSyntheticTrack(type: string, generation: number) {
     if (!this.ctx) return;
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      try {
+        await this.ctx.resume();
+      } catch {}
     }
+
+    // Abort if paused, unmounted, or superseded while waiting for AudioContext.resume()
+    if (!this.ctx || generation !== this.trackGeneration || !this.isMusicPlaying) return;
 
     const now = this.ctx.currentTime;
     const masterGain = this.ctx.createGain();
-    const targetGain = this.isMusicMuted ? 0 : this.musicVolume * 0.18;
+    const targetGain = this.isMusicMuted ? 0 : this.musicVolume * SoundEngine.SYNTH_MUSIC_GAIN_SCALE;
     masterGain.gain.setValueAtTime(0.001, now);
-    masterGain.gain.linearRampToValueAtTime(targetGain, now + 1.2);
+    masterGain.gain.linearRampToValueAtTime(Math.max(0.0001, targetGain), now + 0.85);
     masterGain.connect(this.ctx.destination);
 
     const oscs: OscillatorNode[] = [];
 
-    if (type === 'synthetic:doomsday') {
-      const freqs = [73.42, 110.0, 174.61];
-      freqs.forEach(f => {
-        if (!this.ctx) return;
-        const osc = this.ctx.createOscillator();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(f, now);
-
-        const filter = this.ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(260, now);
-        filter.Q.setValueAtTime(3, now);
-
-        osc.connect(filter);
-        filter.connect(masterGain);
-        osc.start();
-        oscs.push(osc);
-      });
-    } else if (type === 'synthetic:stream') {
-      const osc1 = this.ctx.createOscillator();
-      osc1.type = 'sawtooth';
-      osc1.frequency.setValueAtTime(44, now);
-
-      const osc2 = this.ctx.createOscillator();
-      osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(66, now);
-
+    const createWarmPadVoice = (
+      freq: number,
+      waveform: OscillatorType,
+      weight: number,
+      filterCutoff: number,
+      detuneCents = 0
+    ) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
       const filter = this.ctx.createBiquadFilter();
+      const voiceGain = this.ctx.createGain();
+
+      osc.type = waveform;
+      osc.frequency.setValueAtTime(freq, now);
+      if (detuneCents !== 0) {
+        osc.detune.setValueAtTime(detuneCents, now);
+      }
+
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(140, now);
+      filter.frequency.setValueAtTime(filterCutoff, now);
+      filter.Q.setValueAtTime(1.4, now);
 
-      osc1.connect(filter);
-      osc2.connect(filter);
-      filter.connect(masterGain);
+      voiceGain.gain.setValueAtTime(weight, now);
 
-      osc1.start();
-      osc2.start();
-      oscs.push(osc1, osc2);
+      osc.connect(filter);
+      filter.connect(voiceGain);
+      voiceGain.connect(masterGain);
+
+      osc.start(now);
+      oscs.push(osc);
+      return filter;
+    };
+
+    const addFilterLfo = (filter: BiquadFilterNode | undefined, rateHz: number, depthHz: number) => {
+      if (!this.ctx || !filter) return;
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(rateHz, now);
+      lfoGain.gain.setValueAtTime(depthHz, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(filter.frequency);
+      lfo.start(now);
+      oscs.push(lfo);
+    };
+
+    if (type === 'synthetic:doomsday') {
+      // Rich D minor Latverian brass & string ambience — warm, deep, and clearly audible
+      const fSub = createWarmPadVoice(73.42, 'sawtooth', 0.34, 480, -4);
+      createWarmPadVoice(110.0, 'sawtooth', 0.24, 620, 4);
+      const fLead = createWarmPadVoice(174.61, 'triangle', 0.28, 920, -2);
+      const fOct = createWarmPadVoice(293.66, 'sawtooth', 0.16, 760, 5);
+      createWarmPadVoice(440.0, 'sine', 0.11, 1400, 0);
+      addFilterLfo(fSub, 0.14, 150);
+      addFilterLfo(fLead, 0.09, 260);
+      addFilterLfo(fOct, 0.11, 220);
+    } else if (type === 'synthetic:stream') {
+      // Continuous 24/7 analog cosmos ambient chord (A minor 9th warmth)
+      const fBase = createWarmPadVoice(110.0, 'sawtooth', 0.30, 560, -3);
+      createWarmPadVoice(164.81, 'triangle', 0.26, 780, 3);
+      const fAir = createWarmPadVoice(220.0, 'sawtooth', 0.18, 840, -5);
+      createWarmPadVoice(329.63, 'sine', 0.16, 1200, 4);
+      createWarmPadVoice(493.88, 'sine', 0.09, 1500, 0);
+      addFilterLfo(fBase, 0.08, 180);
+      addFilterLfo(fAir, 0.12, 240);
     } else if (type === 'synthetic:incursion') {
-      const osc1 = this.ctx.createOscillator();
-      osc1.type = 'triangle';
-      osc1.frequency.setValueAtTime(116.54, now);
-
-      const osc2 = this.ctx.createOscillator();
-      osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(123.47, now);
-
-      osc1.connect(masterGain);
-      osc2.connect(masterGain);
-      osc1.start();
-      osc2.start();
-      oscs.push(osc1, osc2);
+      // Multiversal incursion tension pulse with slow harmonic detune sweep
+      const fRoot = createWarmPadVoice(87.31, 'sawtooth', 0.30, 620, -6);
+      createWarmPadVoice(130.81, 'triangle', 0.25, 860, 0);
+      const fTritone = createWarmPadVoice(185.0, 'sawtooth', 0.18, 780, 7);
+      createWarmPadVoice(261.63, 'sine', 0.15, 1300, -4);
+      addFilterLfo(fRoot, 0.28, 220);
+      addFilterLfo(fTritone, 0.22, 260);
     } else {
-      const freqs = [65.41, 98.00, 130.81, 164.81];
-      freqs.forEach(f => {
-        if (!this.ctx) return;
-        const osc = this.ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(f, now);
-        osc.connect(masterGain);
-        osc.start();
-        oscs.push(osc);
-      });
+      // Battleworld Requiem: warm cathedral C minor choir/organ resonance
+      const fBass = createWarmPadVoice(65.41, 'sawtooth', 0.30, 460, 0);
+      createWarmPadVoice(130.81, 'triangle', 0.26, 820, -3);
+      const fThird = createWarmPadVoice(155.56, 'sawtooth', 0.20, 760, 4);
+      createWarmPadVoice(196.0, 'triangle', 0.20, 960, -2);
+      const fTop = createWarmPadVoice(311.13, 'sine', 0.14, 1400, 5);
+      addFilterLfo(fBass, 0.10, 140);
+      addFilterLfo(fThird, 0.07, 220);
+      addFilterLfo(fTop, 0.13, 180);
     }
 
     this.synthMusicNodes = { oscs, gain: masterGain };
@@ -581,43 +652,52 @@ class SoundEngine {
   }
 
   private startDrone() {
-    if (!this.ctx || this.droneGain) return;
+    this.init();
+    if (!this.ctx || this.droneNodes) return;
     try {
       const now = this.ctx.currentTime;
-      this.droneGain = this.ctx.createGain();
-      this.droneGain.gain.setValueAtTime(0.0001, now);
-      const targetGain = this.isMusicMuted ? 0 : this.musicVolume * 0.08;
-      this.droneGain.gain.linearRampToValueAtTime(targetGain, now + 1.5);
+      const droneGain = this.ctx.createGain();
+      droneGain.gain.setValueAtTime(0.0001, now);
+      const targetGain = this.isMusicMuted ? 0 : this.musicVolume * 0.16;
+      droneGain.gain.linearRampToValueAtTime(Math.max(0.0001, targetGain), now + 1.5);
 
       const osc1 = this.ctx.createOscillator();
       osc1.type = 'sawtooth';
-      osc1.frequency.setValueAtTime(48, now);
+      osc1.frequency.setValueAtTime(55, now);
 
       const osc2 = this.ctx.createOscillator();
       osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(36, now);
+      osc2.frequency.setValueAtTime(110, now);
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(110, now);
+      filter.frequency.setValueAtTime(220, now);
 
       osc1.connect(filter);
       osc2.connect(filter);
-      filter.connect(this.droneGain);
-      this.droneGain.connect(this.ctx.destination);
+      filter.connect(droneGain);
+      droneGain.connect(this.ctx.destination);
 
       osc1.start();
       osc2.start();
+      this.droneNodes = { oscs: [osc1, osc2], gain: droneGain };
     } catch {}
   }
 
   private stopDrone() {
-    if (this.droneGain && this.ctx) {
+    if (this.droneNodes && this.ctx) {
       try {
-        this.droneGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.2);
-        this.droneGain = null;
+        const nodes = this.droneNodes;
+        nodes.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+        setTimeout(() => {
+          nodes.oscs.forEach(o => {
+            try { o.stop(); o.disconnect(); } catch {}
+          });
+          try { nodes.gain.disconnect(); } catch {}
+        }, 250);
+        this.droneNodes = null;
       } catch {
-        this.droneGain = null;
+        this.droneNodes = null;
       }
     }
   }

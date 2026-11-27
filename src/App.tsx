@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { get as idbGet } from 'idb-keyval';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CountdownDisplay } from './components/CountdownDisplay';
 import { HeaderDock } from './components/HeaderDock';
@@ -25,7 +26,7 @@ import {
   type ClockCustomSettings,
 } from './utils/countdown';
 import { Eye, Minimize2, Check } from 'lucide-react';
-import { extractYouTubeId, sendYouTubeCommand, buildYouTubeEmbedUrl } from './utils/mediaUrlParser';
+import { extractYouTubeId, sendYouTubeCommand, sendYouTubeListening, buildYouTubeEmbedUrl } from './utils/mediaUrlParser';
 
 function AppContent() {
   const { currentUser, updatePreferences } = useAuth();
@@ -71,11 +72,62 @@ function AppContent() {
     if (preferences?.currentMusicTrackId) {
       const found = BUILTIN_MUSIC_TRACKS.find(t => t.id === preferences.currentMusicTrackId);
       if (found) return found;
+      const savedCustom = preferences?.customMusicTracks?.find(t => t.id === preferences.currentMusicTrackId);
+      if (savedCustom) return savedCustom;
     }
     return BUILTIN_MUSIC_TRACKS[0];
   });
   const [isMusicPlaying, setIsMusicPlaying] = useState<boolean>(preferences?.isMusicPlaying ?? false);
   const [hasInteractedAudio, setHasInteractedAudio] = useState(false);
+
+  const isMusicPlayingRef = useRef(isMusicPlaying);
+  const isMusicMutedRef = useRef(isMusicMuted);
+  const musicVolumeRef = useRef(musicVolume);
+  const musicYouTubeReadyRef = useRef(false);
+  isMusicPlayingRef.current = isMusicPlaying;
+  isMusicMutedRef.current = isMusicMuted;
+  musicVolumeRef.current = musicVolume;
+
+  const resolvedYouTubeMusicId = useMemo(() => {
+    if (!currentTrack.isYouTube || !currentTrack.youTubeId) return '';
+    // Migrate retired legacy Lofi Girl livestream ID to active stream ID
+    return currentTrack.youTubeId === '5qap5aO4i9A' ? 'jfKfPfyJRdk' : currentTrack.youTubeId;
+  }, [currentTrack.isYouTube, currentTrack.youTubeId]);
+
+  useEffect(() => {
+    musicYouTubeReadyRef.current = false;
+  }, [resolvedYouTubeMusicId]);
+
+  const syncMusicYouTubePlayer = useCallback((iframe: HTMLIFrameElement | null) => {
+    if (!iframe) return;
+    if (isMusicPlayingRef.current) {
+      if (!isMusicMutedRef.current) {
+        sendYouTubeCommand(iframe, 'unMute');
+        sendYouTubeCommand(iframe, 'setVolume', [Math.round(musicVolumeRef.current * 100)]);
+      } else {
+        sendYouTubeCommand(iframe, 'mute');
+      }
+      sendYouTubeCommand(iframe, 'playVideo');
+    } else {
+      sendYouTubeCommand(iframe, 'pauseVideo');
+    }
+  }, []);
+
+  // Keep embed URL stable per track so Play/Pause/Mute changes use postMessage without reloading the iframe
+  const musicYouTubeEmbedUrl = useMemo(() => {
+    if (!resolvedYouTubeMusicId) return '';
+    const isLiveStream =
+      currentTrack.id === 'marvel-lofi-chill' ||
+      currentTrack.id === 'cyberpunk-synthwave-stream' ||
+      currentTrack.id === 'sleep-chill-lofi';
+    return buildYouTubeEmbedUrl(resolvedYouTubeMusicId, {
+      autoplay: isMusicPlayingRef.current,
+      mute: isMusicMutedRef.current,
+      controls: false,
+      loop: !isLiveStream,
+      isLive: isLiveStream,
+    });
+  }, [currentTrack.id, resolvedYouTubeMusicId]);
 
   // Background Video Controls & State
   const [bgVideoVolume, setBgVideoVolume] = useState<number>(preferences?.bgVideoVolume ?? 0.7);
@@ -140,21 +192,44 @@ function AppContent() {
       setIsMusicMuted(preferences.isMusicMuted);
       soundEngine.setMusicMuted(preferences.isMusicMuted);
     }
+    if (preferences?.isMusicPlaying !== undefined) {
+      setIsMusicPlaying(preferences.isMusicPlaying);
+    }
     if (preferences?.currentMusicTrackId) {
       const found = BUILTIN_MUSIC_TRACKS.find(t => t.id === preferences.currentMusicTrackId);
       if (found) {
         setCurrentTrack(found);
-      } else if (preferences.currentMusicYouTubeId) {
-        setCurrentTrack({
-          id: preferences.currentMusicTrackId,
-          title: 'Custom YouTube Soundtrack',
-          artist: 'YouTube Stream',
-          url: `https://www.youtube.com/watch?v=${preferences.currentMusicYouTubeId}`,
-          isCustom: true,
-          isVideo: true,
-          isYouTube: true,
-          youTubeId: preferences.currentMusicYouTubeId,
-        });
+      } else {
+        const savedCustom = preferences?.customMusicTracks?.find(
+          t => t.id === preferences.currentMusicTrackId
+        );
+        if (savedCustom) {
+          if (!savedCustom.isYouTube && !savedCustom.url.startsWith('synthetic:') && (!savedCustom.url || savedCustom.url.startsWith('blob:'))) {
+            void idbGet(`media_blob_${savedCustom.id}`).then(blob => {
+              if (blob instanceof Blob) {
+                setCurrentTrack({ ...savedCustom, url: URL.createObjectURL(blob) });
+              } else {
+                setCurrentTrack(savedCustom);
+              }
+            }).catch(() => setCurrentTrack(savedCustom));
+          } else {
+            setCurrentTrack(savedCustom);
+          }
+        } else if (preferences.currentMusicYouTubeId) {
+          const ytId = preferences.currentMusicYouTubeId === '5qap5aO4i9A'
+            ? 'jfKfPfyJRdk'
+            : preferences.currentMusicYouTubeId;
+          setCurrentTrack({
+            id: preferences.currentMusicTrackId,
+            title: 'Custom YouTube Soundtrack',
+            artist: 'YouTube Stream',
+            url: `https://www.youtube.com/watch?v=${ytId}`,
+            isCustom: true,
+            isVideo: true,
+            isYouTube: true,
+            youTubeId: ytId,
+          });
+        }
       }
     }
     if (preferences?.bgVideoVolume !== undefined) setBgVideoVolume(preferences.bgVideoVolume);
@@ -168,45 +243,46 @@ function AppContent() {
     preferences?.ambientDrone,
     preferences?.musicVolume,
     preferences?.isMusicMuted,
+    preferences?.isMusicPlaying,
     preferences?.currentMusicTrackId,
     preferences?.currentMusicYouTubeId,
+    preferences?.customMusicTracks,
     preferences?.bgVideoVolume,
     preferences?.bgVideoMuted,
     preferences?.bgVideoPlaying,
     preferences?.bgVideoSpeed,
   ]);
 
-  // Synchronize offscreen YouTube audio player iframe commands with retry pulses
+  // Synchronize SoundEngine playback state with React music state (handles initial mount & persisted sessions)
   useEffect(() => {
-    if (!currentTrack.isYouTube || !currentTrack.youTubeId || !musicYouTubeIframeRef.current) return;
-
-    const syncPlayer = () => {
-      const iframe = musicYouTubeIframeRef.current;
-      if (!iframe) return;
-      if (isMusicPlaying) {
-        if (!isMusicMuted) {
-          sendYouTubeCommand(iframe, 'unMute');
-          sendYouTubeCommand(iframe, 'setVolume', [Math.round(musicVolume * 100)]);
-        } else {
-          sendYouTubeCommand(iframe, 'mute');
-        }
-        sendYouTubeCommand(iframe, 'playVideo');
-      } else {
-        sendYouTubeCommand(iframe, 'pauseVideo');
-      }
-    };
-
-    syncPlayer();
-
     if (isMusicPlaying) {
-      const interval = setInterval(syncPlayer, 350);
-      const timer = setTimeout(() => clearInterval(interval), 3200);
-      return () => {
-        clearInterval(interval);
-        clearTimeout(timer);
-      };
+      if (!currentTrack.isYouTube) {
+        const active = soundEngine.getCurrentTrack();
+        const needsStart =
+          !soundEngine.isMusicActive() ||
+          active.id !== currentTrack.id ||
+          active.url !== currentTrack.url;
+        if (needsStart && currentTrack.url) {
+          soundEngine.playTrack(currentTrack);
+        }
+      } else {
+        // Ensure any previously running synthetic/HTML audio stops cleanly when YouTube takes over
+        if (soundEngine.isMusicActive() && !soundEngine.getCurrentTrack().isYouTube) {
+          soundEngine.pauseMusic();
+        }
+      }
+    } else if (soundEngine.isMusicActive()) {
+      soundEngine.pauseMusic();
     }
-  }, [isMusicPlaying, isMusicMuted, musicVolume, currentTrack]);
+  }, [isMusicPlaying, currentTrack]);
+
+  // Synchronize YouTube audio player iframe commands once YouTube player reports ready
+  useEffect(() => {
+    if (!currentTrack.isYouTube || !resolvedYouTubeMusicId || !musicYouTubeIframeRef.current) return;
+    if (!musicYouTubeReadyRef.current) return;
+
+    syncMusicYouTubePlayer(musicYouTubeIframeRef.current);
+  }, [isMusicPlaying, isMusicMuted, musicVolume, currentTrack.isYouTube, resolvedYouTubeMusicId, syncMusicYouTubePlayer]);
 
   // Synchronize video element properties directly
   useEffect(() => {
@@ -532,6 +608,14 @@ function AppContent() {
     soundEngine.playSelect();
   };
 
+  const handleToggleMusicMute = () => {
+    const next = !isMusicMuted;
+    setIsMusicMuted(next);
+    soundEngine.setMusicMuted(next);
+    updatePreferences({ isMusicMuted: next });
+    soundEngine.playSelect();
+  };
+
   // Background Media Detection (YouTube vs Video vs Motion Artwork vs Still Image)
   const isCurrentBgYouTube = Boolean(
     (activeCustomUrl && (
@@ -672,54 +756,54 @@ function AppContent() {
       try {
         if (!event.origin.includes('youtube.com')) return;
         const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        const isMusicSource =
+          Boolean(musicYouTubeIframeRef.current?.contentWindow) &&
+          event.source === musicYouTubeIframeRef.current?.contentWindow;
+        const isBgSource =
+          Boolean(bgYouTubeIframeRef.current?.contentWindow) &&
+          event.source === bgYouTubeIframeRef.current?.contentWindow;
 
-        // Acknowledge listening handshake
-        if (data?.event === 'initialDelivery') {
-          if (musicYouTubeIframeRef.current?.contentWindow) {
-            musicYouTubeIframeRef.current.contentWindow.postMessage(JSON.stringify({ event: 'listening' }), '*');
+        if (data?.event === 'onError') {
+          if (isMusicSource && currentTrack.isYouTube && isMusicPlayingRef.current) {
+            showToast('YouTube blocked embedded playback for this track — try another stream or synthetic theme');
           }
-          if (bgYouTubeIframeRef.current?.contentWindow) {
-            bgYouTubeIframeRef.current.contentWindow.postMessage(JSON.stringify({ event: 'listening' }), '*');
+          return;
+        }
+
+        const isReadySignal =
+          data?.event === 'onReady' ||
+          data?.event === 'initialDelivery' ||
+          data?.info?.playerState !== undefined;
+
+        if (!isReadySignal) return;
+
+        if (isMusicSource && currentTrack.isYouTube && musicYouTubeIframeRef.current) {
+          musicYouTubeReadyRef.current = true;
+          if (data?.event === 'onReady' || data?.event === 'initialDelivery' || data?.info?.playerState === -1) {
+            syncMusicYouTubePlayer(musicYouTubeIframeRef.current);
           }
         }
 
-        if (data?.event === 'onReady' || data?.event === 'initialDelivery' || data?.info?.playerState === -1) {
-          if (currentTrack.isYouTube && musicYouTubeIframeRef.current) {
-            if (isMusicPlaying) {
-              if (!isMusicMuted) {
-                sendYouTubeCommand(musicYouTubeIframeRef.current, 'unMute');
-                sendYouTubeCommand(musicYouTubeIframeRef.current, 'setVolume', [Math.round(musicVolume * 100)]);
-              } else {
-                sendYouTubeCommand(musicYouTubeIframeRef.current, 'mute');
-              }
-              sendYouTubeCommand(musicYouTubeIframeRef.current, 'playVideo');
-            } else {
-              sendYouTubeCommand(musicYouTubeIframeRef.current, 'pauseVideo');
-            }
+        if (isBgSource && isCurrentBgYouTube && bgYouTubeIframeRef.current) {
+          if (isBgVideoPlaying) {
+            sendYouTubeCommand(bgYouTubeIframeRef.current, 'playVideo');
+          } else {
+            sendYouTubeCommand(bgYouTubeIframeRef.current, 'pauseVideo');
           }
-          if (isCurrentBgYouTube && bgYouTubeIframeRef.current) {
-            if (isBgVideoPlaying) {
-              sendYouTubeCommand(bgYouTubeIframeRef.current, 'playVideo');
-            } else {
-              sendYouTubeCommand(bgYouTubeIframeRef.current, 'pauseVideo');
-            }
-            if (!isBgVideoMuted) {
-              sendYouTubeCommand(bgYouTubeIframeRef.current, 'unMute');
-              sendYouTubeCommand(bgYouTubeIframeRef.current, 'setVolume', [Math.round(bgVideoVolume * 100)]);
-            } else {
-              sendYouTubeCommand(bgYouTubeIframeRef.current, 'mute');
-            }
-            sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [bgVideoSpeed]);
-            sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackQuality', ['highres']);
-            sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackQualityRange', ['hd1080', 'highres']);
+          if (!isBgVideoMuted) {
+            sendYouTubeCommand(bgYouTubeIframeRef.current, 'unMute');
+            sendYouTubeCommand(bgYouTubeIframeRef.current, 'setVolume', [Math.round(bgVideoVolume * 100)]);
+          } else {
+            sendYouTubeCommand(bgYouTubeIframeRef.current, 'mute');
           }
+          sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [bgVideoSpeed]);
         }
       } catch {}
     };
 
     window.addEventListener('message', handleYouTubeMessage);
     return () => window.removeEventListener('message', handleYouTubeMessage);
-  }, [currentTrack, isMusicPlaying, isMusicMuted, musicVolume, isCurrentBgYouTube, isBgVideoPlaying, isBgVideoMuted, bgVideoVolume, bgVideoSpeed]);
+  }, [currentTrack.isYouTube, isCurrentBgYouTube, isBgVideoPlaying, isBgVideoMuted, bgVideoVolume, bgVideoSpeed, syncMusicYouTubePlayer, showToast]);
 
   const handleSelectCuratedBackground = (bg: BackgroundItem, asMotion?: boolean) => {
     setActiveBackground(bg);
@@ -822,7 +906,34 @@ function AppContent() {
       }}
       className="relative h-[100dvh] min-h-[100dvh] w-full flex flex-col items-center justify-center overflow-hidden bg-black text-white"
     >
+      {/* YouTube Soundtrack Stream (2px viewport-anchored layer physically behind opaque z-[1] backdrop so Chromium keeps audio active with zero visual leak) */}
+      {currentTrack.isYouTube && resolvedYouTubeMusicId && musicYouTubeEmbedUrl && (
+        <div
+          className="absolute right-0 bottom-0 w-0.5 h-0.5 overflow-hidden pointer-events-none z-0 opacity-[0.001]"
+          aria-hidden="true"
+        >
+          <iframe
+            ref={musicYouTubeIframeRef}
+            key={`yt-audio-${resolvedYouTubeMusicId}`}
+            src={musicYouTubeEmbedUrl}
+            title="Background Music Player"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            referrerPolicy="strict-origin-when-cross-origin"
+            className="w-[2px] h-[2px] border-none"
+            onLoad={() => {
+              sendYouTubeListening(musicYouTubeIframeRef.current);
+              window.setTimeout(() => {
+                if (!musicYouTubeReadyRef.current) {
+                  sendYouTubeListening(musicYouTubeIframeRef.current);
+                }
+              }, 450);
+            }}
+          />
+        </div>
+      )}
+
       {/* 1. Living Full-Bleed Artwork Canvas (Smooth Dual-Layer Crossfade) */}
+      <div className="absolute inset-0 z-[1] bg-black pointer-events-none select-none overflow-hidden">
       {fadingOutBgMedia && (
         <img
           key={`bg-out-${fadingOutBgMedia}`}
@@ -895,35 +1006,23 @@ function AppContent() {
             className="absolute -top-[12%] -left-[12%] w-[124%] h-[124%] object-cover pointer-events-none border-none scale-105"
             style={{ pointerEvents: 'none' }}
             onLoad={() => {
-              if (bgYouTubeIframeRef.current) {
-                if (isBgVideoPlaying) {
-                  sendYouTubeCommand(bgYouTubeIframeRef.current, 'playVideo');
-                } else {
-                  sendYouTubeCommand(bgYouTubeIframeRef.current, 'pauseVideo');
-                }
-                if (!isBgVideoMuted) {
-                  sendYouTubeCommand(bgYouTubeIframeRef.current, 'unMute');
-                  sendYouTubeCommand(bgYouTubeIframeRef.current, 'setVolume', [Math.round(bgVideoVolume * 100)]);
-                }
-                sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [bgVideoSpeed]);
-                sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackQuality', ['highres']);
-                sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackQualityRange', ['hd1080', 'highres']);
-              }
+              sendYouTubeListening(bgYouTubeIframeRef.current);
             }}
           />
         </div>
       )}
+      </div>
 
       {/* 2. Cardless Atmospheric Legibility Scrim — Wide-Feathered Radial Vignette Behind Text Band */}
       <div
-        className="absolute inset-0 pointer-events-none transition-all duration-700 motion-reduce:transition-none"
+        className="absolute inset-0 z-[2] pointer-events-none transition-all duration-700 motion-reduce:transition-none"
         style={{
           background: `radial-gradient(ellipse 86% 48% at 50% 50%, rgba(${adaptedTheme.scrimTint}, ${adaptedTheme.scrimOpacity}) 0%, rgba(${adaptedTheme.scrimTint}, ${(adaptedTheme.scrimOpacity * 0.5).toFixed(3)}) 46%, rgba(${adaptedTheme.scrimTint}, 0) 100%)`,
         }}
       />
       {/* Gentle edge gradient active while HUD is visible */}
       <div
-        className={`absolute inset-0 pointer-events-none transition-opacity duration-500 motion-reduce:transition-none ${
+        className={`absolute inset-0 z-[2] pointer-events-none transition-opacity duration-500 motion-reduce:transition-none ${
           effectiveHudVisible ? 'opacity-100' : 'opacity-15'
         }`}
         style={{
@@ -934,7 +1033,7 @@ function AppContent() {
 
       {/* Floating Notification Toast */}
       {toastMessage && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full bg-neutral-950/80 border border-white/15 shadow-[0_8px_30px_rgba(0,0,0,0.5)] backdrop-blur-xl text-xs font-medium text-white/95 animate-fade-in flex items-center gap-2 pointer-events-none whitespace-nowrap">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] px-4 py-1.5 rounded-full bg-neutral-950/80 border border-white/15 shadow-[0_8px_30px_rgba(0,0,0,0.5)] backdrop-blur-xl text-xs font-medium text-white/95 animate-fade-in flex items-center gap-2 pointer-events-none whitespace-nowrap">
           <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
           <span>{toastMessage}</span>
         </div>
@@ -1030,57 +1129,13 @@ function AppContent() {
         setCurrentTrack={setCurrentTrack}
         isMusicPlaying={isMusicPlaying}
         setIsMusicPlaying={setIsMusicPlaying}
+        isMusicMuted={isMusicMuted}
+        onToggleMusicMuted={handleToggleMusicMute}
+        onAudioInteraction={() => setHasInteractedAudio(true)}
         onOpenSoundStudio={() => setIsSoundStudioOpen(true)}
         isHudVisible={effectiveHudVisible}
         onHudHoverChange={handleHudHoverChange}
       />
-
-      {/* Offscreen YouTube Soundtrack Stream (Active audio rendering thread) */}
-      {currentTrack.isYouTube && currentTrack.youTubeId && (
-        <div
-          style={{
-            position: 'fixed',
-            left: '-9999px',
-            top: '-9999px',
-            width: '240px',
-            height: '240px',
-            opacity: 0.001,
-            pointerEvents: 'none',
-            zIndex: -9999,
-          }}
-          aria-hidden="true"
-        >
-          <iframe
-            ref={musicYouTubeIframeRef}
-            key={`yt-audio-${currentTrack.youTubeId}`}
-            src={buildYouTubeEmbedUrl(currentTrack.youTubeId, {
-              autoplay: isMusicPlaying,
-              mute: isMusicMuted,
-              controls: false,
-              loop: true,
-            })}
-            title="Background Music Player"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            referrerPolicy="strict-origin-when-cross-origin"
-            className="w-full h-full border-none"
-            onLoad={() => {
-              if (musicYouTubeIframeRef.current) {
-                if (!isMusicMuted) {
-                  sendYouTubeCommand(musicYouTubeIframeRef.current, 'unMute');
-                  sendYouTubeCommand(musicYouTubeIframeRef.current, 'setVolume', [Math.round(musicVolume * 100)]);
-                } else {
-                  sendYouTubeCommand(musicYouTubeIframeRef.current, 'mute');
-                }
-                if (isMusicPlaying) {
-                  sendYouTubeCommand(musicYouTubeIframeRef.current, 'playVideo');
-                } else {
-                  sendYouTubeCommand(musicYouTubeIframeRef.current, 'pauseVideo');
-                }
-              }
-            }}
-          />
-        </div>
-      )}
 
       {/* 8. Ghost HUD Restore Pill (Appears only on direct top-right corner hover when HUD is locked hidden) */}
       {(isHudLockedHidden || isFullscreen) && !isAnyPanelOpen && (
@@ -1122,8 +1177,23 @@ function AppContent() {
           onEnableAudio={() => {
             setHasInteractedAudio(true);
             setIsClockMuted(false);
+            soundEngine.init();
             soundEngine.setClockMuted(false);
             soundEngine.playTick();
+            if (ambientDrone) {
+              soundEngine.toggleDrone(true);
+            }
+            if (isMusicPlaying) {
+              if (!currentTrack.isYouTube) {
+                soundEngine.playTrack(currentTrack);
+              } else if (musicYouTubeIframeRef.current) {
+                if (!isMusicMuted) {
+                  sendYouTubeCommand(musicYouTubeIframeRef.current, 'unMute');
+                  sendYouTubeCommand(musicYouTubeIframeRef.current, 'setVolume', [Math.round(musicVolume * 100)]);
+                }
+                sendYouTubeCommand(musicYouTubeIframeRef.current, 'playVideo');
+              }
+            }
           }}
         />
       )}
@@ -1212,6 +1282,7 @@ function AppContent() {
         setCurrentTrack={setCurrentTrack}
         isMusicPlaying={isMusicPlaying}
         setIsMusicPlaying={setIsMusicPlaying}
+        onAudioInteraction={() => setHasInteractedAudio(true)}
       />
 
       <SettingsDrawer
@@ -1283,8 +1354,27 @@ function AppContent() {
         onUpdateCustomSettings={handleUpdateCustomSettings}
         currentTrack={currentTrack}
         onSelectMusicTrack={(track) => {
+          setHasInteractedAudio(true);
           setCurrentTrack(track);
-          updatePreferences({ currentMusicTrackId: track.id });
+          setIsMusicPlaying(true);
+          soundEngine.playTrack(track);
+          updatePreferences({
+            currentMusicTrackId: track.id,
+            currentMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+            isMusicPlaying: true,
+          });
+        }}
+        isMusicPlaying={isMusicPlaying}
+        onToggleMusicPlay={() => {
+          setHasInteractedAudio(true);
+          const next = !isMusicPlaying;
+          setIsMusicPlaying(next);
+          if (next) {
+            soundEngine.playTrack(currentTrack);
+          } else {
+            soundEngine.pauseMusic();
+          }
+          updatePreferences({ isMusicPlaying: next, currentMusicTrackId: currentTrack.id });
         }}
         onShowToast={showToast}
       />

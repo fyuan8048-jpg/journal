@@ -37,6 +37,7 @@ interface SoundManagerModalProps {
   setCurrentTrack: (track: MusicTrack) => void;
   isMusicPlaying: boolean;
   setIsMusicPlaying: (playing: boolean) => void;
+  onAudioInteraction?: () => void;
 }
 
 const STORAGE_KEY_CUSTOM_TRACKS = 'avengers_clock_custom_tracks_v2';
@@ -56,6 +57,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   setCurrentTrack,
   isMusicPlaying,
   setIsMusicPlaying,
+  onAudioInteraction,
 }) => {
   const { currentUser, updatePreferences, addCustomMusicTrack } = useAuth();
   const [activeTab, setActiveTab] = useState<'music' | 'ticks'>('music');
@@ -72,7 +74,35 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   const [error, setError] = useState('');
   const [clockSoundNotice, setClockSoundNotice] = useState('');
 
-  const handleMatchAsClockSound = (url: string, name: string) => {
+  useEffect(() => {
+    if (typeof musicVolume === 'number') {
+      setMusicVol(musicVolume);
+    }
+  }, [musicVolume]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTickVol(soundEngine.getClockVolume());
+      setMusicVol(musicVolume ?? soundEngine.getMusicVolume());
+    }
+  }, [isOpen, musicVolume]);
+
+  const handleMatchAsClockSound = (url: string, name: string, track?: MusicTrack) => {
+    if (url.startsWith('synthetic:')) {
+      const mappedType: SoundEffectType = 'doomsday';
+      setSoundType(mappedType);
+      soundEngine.setSoundType(mappedType);
+      updatePreferences({ soundType: mappedType });
+      soundEngine.playTick();
+      setClockSoundNotice(`"${name}" synced with Doomsday Chronometer Tick.`);
+      setTimeout(() => setClockSoundNotice(''), 4000);
+      return;
+    }
+    if (track?.isYouTube || !url) {
+      setClockSoundNotice('YouTube streams can play as Soundtrack Music; upload an MP3/WAV/MP4 file for custom clock ticks.');
+      setTimeout(() => setClockSoundNotice(''), 4000);
+      return;
+    }
     soundEngine.setCustomTickAudio(url, name);
     setSoundType('custom');
     updatePreferences({ soundType: 'custom' });
@@ -150,27 +180,56 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
 
   const allTracks = [...BUILTIN_MUSIC_TRACKS, ...customTracks];
 
-  const handleSelectTrack = (track: MusicTrack) => {
-    setCurrentTrack(track);
-    soundEngine.playTrack(track);
+  const handleSelectTrack = async (track: MusicTrack) => {
+    onAudioInteraction?.();
+    let playable = track;
+    if (track.isCustom && !track.isYouTube && !track.url.startsWith('synthetic:') && (!track.url || track.url.startsWith('blob:'))) {
+      try {
+        const blob = await get(`media_blob_${track.id}`);
+        if (blob instanceof Blob) {
+          playable = { ...track, url: URL.createObjectURL(blob) };
+          setCustomTracks(prev => prev.map(item => (item.id === track.id ? playable : item)));
+        }
+      } catch {}
+    }
+    setCurrentTrack(playable);
+    soundEngine.playTrack(playable);
     setIsMusicPlaying(true);
     updatePreferences({
-      currentMusicTrackId: track.id,
-      currentMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+      currentMusicTrackId: playable.id,
+      currentMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
       isMusicPlaying: true,
     });
     soundEngine.playSelect();
   };
 
-  const handleTogglePlay = () => {
+  const handleTogglePlay = async () => {
+    onAudioInteraction?.();
     const next = !isMusicPlaying;
-    setIsMusicPlaying(next);
     if (!next) {
+      setIsMusicPlaying(false);
       soundEngine.pauseMusic();
-    } else {
-      soundEngine.playTrack(currentTrack);
+      updatePreferences({ isMusicPlaying: false, currentMusicTrackId: currentTrack.id });
+      return;
     }
-    updatePreferences({ isMusicPlaying: next, currentMusicTrackId: currentTrack.id });
+
+    let playable = currentTrack;
+    if (currentTrack.isCustom && !currentTrack.isYouTube && !currentTrack.url.startsWith('synthetic:') && (!currentTrack.url || currentTrack.url.startsWith('blob:'))) {
+      try {
+        const blob = await get(`media_blob_${currentTrack.id}`);
+        if (blob instanceof Blob) {
+          playable = { ...currentTrack, url: URL.createObjectURL(blob) };
+          setCurrentTrack(playable);
+        }
+      } catch {}
+    }
+    setIsMusicPlaying(true);
+    soundEngine.playTrack(playable);
+    updatePreferences({
+      isMusicPlaying: true,
+      currentMusicTrackId: playable.id,
+      currentMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
+    });
   };
 
   // Listen to track URL changes to auto-detect YouTube and autofill title/artist
@@ -379,9 +438,20 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                     <Disc className="w-6 h-6" />
                   </div>
                   <div>
-                    <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                      {isMusicPlaying ? 'NOW PLAYING' : 'PAUSED'}
-                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                        {isMusicPlaying ? 'NOW PLAYING' : 'PAUSED'}
+                      </span>
+                      {isMuted && (
+                        <button
+                          type="button"
+                          onClick={onToggleMute}
+                          className="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/50 text-[10px] font-bold uppercase tracking-wider text-rose-300 hover:bg-rose-500/30 transition-colors"
+                        >
+                          Muted — Unmute
+                        </button>
+                      )}
+                    </div>
                     <h3 className="font-black text-sm sm:text-base text-white">{currentTrack.title}</h3>
                     <p className="text-xs text-neutral-400">{currentTrack.artist}</p>
                   </div>
@@ -389,7 +459,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
 
                 <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
                   <button
-                    onClick={handleTogglePlay}
+                    onClick={() => { void handleTogglePlay(); }}
                     className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs uppercase tracking-wider transition-all shadow-[0_0_15px_rgba(0,255,136,0.4)]"
                   >
                     {isMusicPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
@@ -398,7 +468,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => handleMatchAsClockSound(currentTrack.url, currentTrack.title)}
+                    onClick={() => handleMatchAsClockSound(currentTrack.url, currentTrack.title, currentTrack)}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-black/60 hover:bg-emerald-950/80 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 font-bold text-xs transition-all shadow-md"
                     title="Match this soundtrack to play on every clock tick"
                   >
@@ -598,7 +668,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleMatchAsClockSound(t.url, t.title);
+                              handleMatchAsClockSound(t.url, t.title, t);
                             }}
                             className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase transition-all flex items-center gap-1 border ${
                               soundType === 'custom' && soundEngine.getCustomTickAudioName() === t.title

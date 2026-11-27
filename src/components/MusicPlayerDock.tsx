@@ -1,13 +1,17 @@
 import React from 'react';
-import { Play, Pause, SkipForward, Disc, Sliders } from 'lucide-react';
+import { Play, Pause, SkipForward, Disc, Sliders, VolumeX } from 'lucide-react';
 import { type MusicTrack, soundEngine, BUILTIN_MUSIC_TRACKS } from '../audio/soundEngine';
 import { useAuth } from '../context/AuthContext';
+import { get as idbGet } from 'idb-keyval';
 
 interface MusicPlayerDockProps {
   currentTrack: MusicTrack;
   setCurrentTrack: (track: MusicTrack) => void;
   isMusicPlaying: boolean;
   setIsMusicPlaying: (playing: boolean) => void;
+  isMusicMuted?: boolean;
+  onToggleMusicMuted?: () => void;
+  onAudioInteraction?: () => void;
   onOpenSoundStudio: () => void;
   isHudVisible?: boolean;
   onHudHoverChange?: (hovering: boolean) => void;
@@ -18,29 +22,62 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
   setCurrentTrack,
   isMusicPlaying,
   setIsMusicPlaying,
+  isMusicMuted = false,
+  onToggleMusicMuted,
+  onAudioInteraction,
   onOpenSoundStudio,
   isHudVisible = true,
   onHudHoverChange,
 }) => {
   const { updatePreferences, currentUser } = useAuth();
 
-  const handleTogglePlay = () => {
-    const next = !isMusicPlaying;
-    setIsMusicPlaying(next);
-    if (!next) {
-      soundEngine.pauseMusic();
-    } else {
-      soundEngine.playTrack(currentTrack);
+  const resolvePlayableTrack = async (track: MusicTrack): Promise<MusicTrack> => {
+    if (!track.isCustom || track.isYouTube || track.url.startsWith('synthetic:')) {
+      return track;
     }
-    updatePreferences({ isMusicPlaying: next, currentMusicTrackId: currentTrack.id });
+    if (track.url && !track.url.startsWith('blob:')) {
+      return track;
+    }
+    try {
+      const blob = await idbGet(`media_blob_${track.id}`);
+      if (blob instanceof Blob) {
+        return { ...track, url: URL.createObjectURL(blob) };
+      }
+    } catch {}
+    return track;
   };
 
-  const handleNextTrack = () => {
+  const handleTogglePlay = async () => {
+    onAudioInteraction?.();
+    const next = !isMusicPlaying;
+    if (!next) {
+      setIsMusicPlaying(false);
+      soundEngine.pauseMusic();
+      updatePreferences({ isMusicPlaying: false, currentMusicTrackId: currentTrack.id });
+      return;
+    }
+
+    const playable = await resolvePlayableTrack(currentTrack);
+    if (playable.url !== currentTrack.url) {
+      setCurrentTrack(playable);
+    }
+    setIsMusicPlaying(true);
+    soundEngine.playTrack(playable);
+    updatePreferences({
+      isMusicPlaying: true,
+      currentMusicTrackId: playable.id,
+      currentMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
+    });
+  };
+
+  const handleNextTrack = async () => {
+    onAudioInteraction?.();
     const customTracks = currentUser?.preferences?.customMusicTracks || [];
-    const allTracks = [...customTracks, ...BUILTIN_MUSIC_TRACKS];
+    const allTracks = [...BUILTIN_MUSIC_TRACKS, ...customTracks];
     const currentIndex = allTracks.findIndex(t => t.id === currentTrack.id);
     const nextIndex = (currentIndex + 1) % allTracks.length;
-    const nextTrack = allTracks[nextIndex];
+    const rawNext = allTracks[nextIndex];
+    const nextTrack = await resolvePlayableTrack(rawNext);
     setCurrentTrack(nextTrack);
     soundEngine.playTrack(nextTrack);
     setIsMusicPlaying(true);
@@ -81,14 +118,28 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
           {currentTrack.title}
         </p>
         <p className="text-[9px] text-white/50 truncate">
-          {isMusicPlaying ? 'Playing' : 'Paused'} • {currentTrack.artist}
+          {isMusicPlaying ? (isMusicMuted ? 'Playing (Muted)' : 'Playing') : 'Paused'} • {currentTrack.artist}
         </p>
       </div>
 
       {/* Controls */}
       <div className="flex items-center gap-0.5">
+        {isMusicMuted && onToggleMusicMuted && (
+          <button
+            onClick={() => {
+              onAudioInteraction?.();
+              onToggleMusicMuted();
+            }}
+            className="p-1.5 rounded-full text-rose-300 bg-rose-500/20 hover:bg-rose-500/35 transition-colors"
+            title="Music is muted — Click to unmute"
+            aria-label="Unmute Music"
+          >
+            <VolumeX className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         <button
-          onClick={handleTogglePlay}
+          onClick={() => { void handleTogglePlay(); }}
           className="w-7 h-7 rounded-full bg-white/90 hover:bg-white text-black flex items-center justify-center font-bold transition-transform hover:scale-105"
           title={isMusicPlaying ? 'Pause Music' : 'Play Soundtrack'}
         >
@@ -96,7 +147,7 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
         </button>
 
         <button
-          onClick={handleNextTrack}
+          onClick={() => { void handleNextTrack(); }}
           className="p-1.5 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition-colors"
           title="Next Track"
         >

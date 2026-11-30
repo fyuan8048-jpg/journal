@@ -43,7 +43,7 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
     <div
       onMouseEnter={() => onHudHoverChange?.(true)}
       onMouseLeave={() => onHudHoverChange?.(false)}
-      className={`fixed bottom-4 left-4 z-40 flex flex-col items-start select-none transition-all duration-500 motion-reduce:transition-none ${
+      className={`fixed bottom-20 sm:bottom-4 left-3 sm:left-4 z-40 flex flex-col items-start select-none transition-all duration-500 motion-reduce:transition-none ${
         isHudVisible
           ? 'opacity-100 translate-y-0 pointer-events-auto'
           : 'opacity-0 translate-y-2 pointer-events-none'

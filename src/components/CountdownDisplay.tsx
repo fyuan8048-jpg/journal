@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { calculateTimeRemaining, type TimeRemaining, padZero } from '../utils/countdown';
+import {
+  calculateTimeRemaining,
+  type TimeRemaining,
+  padZero,
+  getDigitSlotWidth,
+  type ClockSeparatorStyle,
+} from '../utils/countdown';
 import { type ClockTheme, buildTextShadow, hexToRgba } from '../utils/themeAdapter';
 import { soundEngine } from '../audio/soundEngine';
 import confetti from 'canvas-confetti';
@@ -15,7 +21,7 @@ interface CountdownDisplayProps {
   onOpenCustomizer?: () => void;
 }
 
-interface TimeUnitColumnProps {
+export interface EditorialTimeColumnProps {
   value: number;
   label: string;
   theme: ClockTheme;
@@ -25,12 +31,80 @@ interface TimeUnitColumnProps {
   digitTextShadow: string;
 }
 
+export function getSeparatorGlyph(style: ClockSeparatorStyle): string {
+  switch (style) {
+    case 'dot':
+      return '·';
+    case 'slash':
+      return '/';
+    case 'pipe':
+      return '|';
+    case 'none':
+      return '';
+    case 'colon':
+    default:
+      return ':';
+  }
+}
+
+export function getClockSurfaceContainerClass(theme: ClockTheme): string {
+  if (theme.clockSurface === 'glass_pill') {
+    return 'px-5 py-3.5 sm:px-8 sm:py-5 rounded-3xl sm:rounded-[2rem] bg-black/25 border border-white/15 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.38)]';
+  }
+  return '';
+}
+
+export function getVerticalAlignmentClass(theme: ClockTheme): string {
+  switch (theme.verticalPosition) {
+    case 'top':
+      return 'justify-start pt-20 sm:pt-24';
+    case 'bottom':
+      return 'justify-end pb-24 sm:pb-20';
+    case 'center':
+    default:
+      return 'justify-center';
+  }
+}
+
+interface EditorialSeparatorProps {
+  theme: ClockTheme;
+  separatorFontSize: string;
+}
+
+export const EditorialSeparator: React.FC<EditorialSeparatorProps> = ({
+  theme,
+  separatorFontSize,
+}) => {
+  const glyph = getSeparatorGlyph(theme.separatorStyle);
+  if (!glyph) {
+    return <span aria-hidden="true" className="inline-block w-2 sm:w-4 shrink-0" />;
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`select-none shrink-0 font-normal leading-none transition-colors duration-500 motion-reduce:transition-none ${
+        theme.pulseSeparator ? 'animate-pulse' : ''
+      }`}
+      style={{
+        fontFamily: theme.fontFamily,
+        fontSize: separatorFontSize,
+        color: theme.separatorColor || theme.digitColor || '#ffffff',
+        opacity: Math.max(0.18, Math.min(0.65, 0.52 * theme.transparency)),
+        transform: theme.separatorStyle === 'colon' ? 'translateY(-0.08em)' : 'translateY(0)',
+        textShadow: `0 2px 6px rgba(0, 0, 0, 0.42), 0 8px 20px ${hexToRgba(theme.primaryColor, 0.16)}`,
+      }}
+    >
+      {glyph}
+    </span>
+  );
+};
+
 /**
- * TimeUnitColumn — Borderless editorial typography block for a single unit.
- * Uses per-digit fixed `em` slots + `tabular-nums` so numbers never jitter
- * and only changed digits animate with a subtle <170ms fade/slide.
+ * EditorialTimeColumn — Borderless or frosted-pod editorial typography block for a single unit.
+ * Supports gradient fill, outline stroke, custom font weights, and zero-jitter `tabular-nums`.
  */
-const TimeUnitColumn: React.FC<TimeUnitColumnProps> = ({
+export const EditorialTimeColumn: React.FC<EditorialTimeColumnProps> = ({
   value,
   label,
   theme,
@@ -41,24 +115,48 @@ const TimeUnitColumn: React.FC<TimeUnitColumnProps> = ({
 }) => {
   const formatted = padZero(value);
   const digits = formatted.split('');
+  const isOutline = theme.clockSurface === 'outline';
+  const isPods = theme.clockSurface === 'glass_pods';
+  const isGradient = theme.useGradientDigits && !isOutline;
+
+  const digitStyle: React.CSSProperties = {
+    fontFamily: theme.fontFamily,
+    fontWeight: theme.fontWeight,
+    fontSize: digitFontSize,
+    letterSpacing: theme.letterSpacing,
+    fontVariantNumeric: 'tabular-nums',
+    ...(isOutline
+      ? {
+          color: 'transparent',
+          WebkitTextStroke: `1.5px ${theme.digitColor || '#ffffff'}`,
+          filter: theme.glowFilter,
+        }
+      : isGradient
+      ? {
+          backgroundImage: `linear-gradient(135deg, ${theme.digitColor || '#ffffff'} 10%, ${theme.primaryColor} 95%)`,
+          WebkitBackgroundClip: 'text',
+          backgroundClip: 'text',
+          WebkitTextFillColor: 'transparent',
+          filter: theme.glowFilter,
+        }
+      : {
+          color: theme.digitColor || '#ffffff',
+          textShadow: digitTextShadow,
+        }),
+  };
 
   return (
     <div
-      className="flex flex-col items-center select-none shrink-0"
+      className={`flex flex-col items-center select-none shrink-0 transition-all duration-300 ${
+        isPods
+          ? 'px-2.5 py-2 sm:px-4 sm:py-3 rounded-2xl sm:rounded-3xl bg-black/25 border border-white/15 backdrop-blur-xl shadow-[0_8px_28px_rgba(0,0,0,0.32)]'
+          : ''
+      }`}
       style={{ opacity: theme.transparency }}
     >
-      {/* First child in column establishes baseline for optical `:` alignment */}
       <div
         className="inline-flex items-baseline justify-center tabular-nums leading-[0.95] transition-colors duration-500 motion-reduce:transition-none"
-        style={{
-          fontFamily: theme.fontFamily,
-          fontWeight: theme.fontWeight,
-          fontSize: digitFontSize,
-          letterSpacing: theme.letterSpacing,
-          color: theme.digitColor || '#ffffff',
-          fontVariantNumeric: 'tabular-nums',
-          textShadow: digitTextShadow,
-        }}
+        style={digitStyle}
       >
         {digits.map((ch, idx) => (
           <span
@@ -71,22 +169,25 @@ const TimeUnitColumn: React.FC<TimeUnitColumnProps> = ({
         ))}
       </div>
 
-      {/* Editorial uppercase unit label cleanly aligned beneath digits */}
-      <span
-        className="block uppercase font-semibold select-none transition-colors duration-500 motion-reduce:transition-none"
-        style={{
-          fontFamily: theme.titleFontFamily || theme.fontFamily,
-          fontSize: 'clamp(0.5rem, 0.92vw, 0.82rem)',
-          letterSpacing: '0.2em',
-          paddingLeft: '0.2em', // optical centering offset for wide tracking
-          marginTop: 'clamp(0.35rem, 0.9vw, 0.75rem)',
-          color: labelColor,
-          opacity: 0.7,
-          textShadow: '0 1px 4px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35)',
-        }}
-      >
-        {label}
-      </span>
+      {theme.showLabels && (
+        <span
+          className={`block font-semibold select-none transition-colors duration-500 motion-reduce:transition-none ${
+            theme.labelCase === 'lowercase' ? 'lowercase' : 'uppercase'
+          }`}
+          style={{
+            fontFamily: theme.titleFontFamily || theme.fontFamily,
+            fontSize: 'clamp(0.55rem, 0.95vw, 0.85rem)',
+            letterSpacing: theme.labelCase === 'lowercase' ? '0.12em' : '0.2em',
+            paddingLeft: theme.labelCase === 'lowercase' ? '0.12em' : '0.2em',
+            marginTop: 'clamp(0.35rem, 0.9vw, 0.75rem)',
+            color: labelColor,
+            opacity: 0.78,
+            textShadow: '0 1px 4px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35)',
+          }}
+        >
+          {theme.labelCase === 'lowercase' ? label.toLowerCase() : label}
+        </span>
+      )}
     </div>
   );
 };
@@ -152,18 +253,7 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
   const digitFontSize = `calc(${baseDigitClamp} * ${scale})`;
   const separatorFontSize = `calc(${baseDigitClamp} * ${(scale * 0.64).toFixed(3)})`;
 
-  // Calibrated per-font fixed digit slot advance width (eliminates 0.00px horizontal jitter)
-  const digitSlotWidth =
-    theme.fontFamily === 'Orbitron'
-      ? '0.70em'
-      : theme.fontFamily === 'Share Tech Mono'
-      ? '0.56em'
-      : theme.fontFamily === 'Cormorant Garamond'
-      ? '0.56em'
-      : theme.fontFamily === 'Cinzel'
-      ? '0.64em'
-      : '0.62em';
-
+  const digitSlotWidth = getDigitSlotWidth(theme.fontFamily);
   const digitTextShadow = buildTextShadow(
     theme.primaryColor,
     theme.brightness,
@@ -171,29 +261,12 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
     theme.shadowBlur,
     theme.shadowOpacity
   );
-
   const labelColor = theme.primaryColor || '#e2e8f0';
-
-  const renderSeparator = () => (
-    <span
-      aria-hidden="true"
-      className="select-none shrink-0 font-normal leading-none transition-colors duration-500 motion-reduce:transition-none"
-      style={{
-        fontFamily: theme.fontFamily,
-        fontSize: separatorFontSize,
-        color: theme.separatorColor || theme.digitColor || '#ffffff',
-        opacity: Math.max(0.15, Math.min(0.52, 0.46 * theme.transparency)),
-        transform: 'translateY(-0.1em)',
-        textShadow: `0 2px 6px rgba(0, 0, 0, 0.42), 0 8px 20px ${hexToRgba(theme.primaryColor, 0.16)}`,
-      }}
-    >
-      :
-    </span>
-  );
+  const surfaceClass = getClockSurfaceContainerClass(theme);
 
   return (
     <div className="flex flex-col items-center justify-center text-center px-3 sm:px-6 z-10 w-full max-w-7xl mx-auto pointer-events-none">
-      {/* Minimal Borderless Event Header (Generous negative space, click to customize) */}
+      {/* Minimal Borderless Event Header */}
       <div
         onClick={onOpenCustomizer}
         className={`mb-5 sm:mb-8 md:mb-10 pointer-events-auto transition-all duration-300 motion-reduce:transition-none ${
@@ -247,9 +320,9 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
         )}
       </div>
 
-      {/* Single Horizontal Row — Raw, Borderless Editorial Typography */}
+      {/* Single Horizontal Row — Raw Editorial or Liquid Glass Surface */}
       <div
-        className="flex flex-nowrap items-baseline justify-center w-full max-w-full select-none pointer-events-none"
+        className={`flex flex-nowrap items-baseline justify-center max-w-full select-none pointer-events-none transition-all duration-300 ${surfaceClass}`}
         style={{
           gap: includeYears
             ? 'clamp(0.35rem, 1.5vw, 1.5rem)'
@@ -260,7 +333,7 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
       >
         {includeYears && (
           <>
-            <TimeUnitColumn
+            <EditorialTimeColumn
               value={time.years}
               label="YRS"
               theme={theme}
@@ -269,11 +342,11 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
               digitSlotWidth={digitSlotWidth}
               digitTextShadow={digitTextShadow}
             />
-            {renderSeparator()}
+            <EditorialSeparator theme={theme} separatorFontSize={separatorFontSize} />
           </>
         )}
 
-        <TimeUnitColumn
+        <EditorialTimeColumn
           value={time.months}
           label="MOS"
           theme={theme}
@@ -282,9 +355,9 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
           digitSlotWidth={digitSlotWidth}
           digitTextShadow={digitTextShadow}
         />
-        {renderSeparator()}
+        <EditorialSeparator theme={theme} separatorFontSize={separatorFontSize} />
 
-        <TimeUnitColumn
+        <EditorialTimeColumn
           value={time.days}
           label="DAYS"
           theme={theme}
@@ -293,9 +366,9 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
           digitSlotWidth={digitSlotWidth}
           digitTextShadow={digitTextShadow}
         />
-        {renderSeparator()}
+        <EditorialSeparator theme={theme} separatorFontSize={separatorFontSize} />
 
-        <TimeUnitColumn
+        <EditorialTimeColumn
           value={time.hours}
           label="HRS"
           theme={theme}
@@ -304,9 +377,9 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
           digitSlotWidth={digitSlotWidth}
           digitTextShadow={digitTextShadow}
         />
-        {renderSeparator()}
+        <EditorialSeparator theme={theme} separatorFontSize={separatorFontSize} />
 
-        <TimeUnitColumn
+        <EditorialTimeColumn
           value={time.minutes}
           label="MIN"
           theme={theme}
@@ -315,17 +388,21 @@ export const CountdownDisplay: React.FC<CountdownDisplayProps> = ({
           digitSlotWidth={digitSlotWidth}
           digitTextShadow={digitTextShadow}
         />
-        {renderSeparator()}
 
-        <TimeUnitColumn
-          value={time.seconds}
-          label="SEC"
-          theme={theme}
-          digitFontSize={digitFontSize}
-          labelColor={labelColor}
-          digitSlotWidth={digitSlotWidth}
-          digitTextShadow={digitTextShadow}
-        />
+        {theme.showSeconds && (
+          <>
+            <EditorialSeparator theme={theme} separatorFontSize={separatorFontSize} />
+            <EditorialTimeColumn
+              value={time.seconds}
+              label="SEC"
+              theme={theme}
+              digitFontSize={digitFontSize}
+              labelColor={labelColor}
+              digitSlotWidth={digitSlotWidth}
+              digitTextShadow={digitTextShadow}
+            />
+          </>
+        )}
       </div>
 
       {/* Zero-Hour Completion Overlay */}

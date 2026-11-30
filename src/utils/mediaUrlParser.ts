@@ -2,7 +2,7 @@
 // Supports YouTube (standard, shorts, embed, youtu.be, music.youtube), Vimeo, Direct Audio/Video streams & Images
 
 export interface ParsedMedia {
-  type: 'youtube' | 'vimeo' | 'video' | 'audio' | 'image' | 'generic';
+  type: 'youtube' | 'spotify' | 'vimeo' | 'video' | 'audio' | 'image' | 'generic';
   id?: string;
   embedUrl?: string;
   thumbnailUrl?: string;
@@ -47,6 +47,26 @@ export function extractVimeoId(url: string): string | null {
 }
 
 /**
+ * Extracts Spotify resource kind and ID (playlist, album, track, episode, show)
+ */
+export function extractSpotifyInfo(
+  url: string
+): { kind: string; id: string; embedUrl: string } | null {
+  if (!url) return null;
+  const match = url
+    .trim()
+    .match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(playlist|album|track|episode|show)\/([a-zA-Z0-9]+)/i);
+  if (!match) return null;
+  const kind = match[1].toLowerCase();
+  const id = match[2];
+  return {
+    kind,
+    id,
+    embedUrl: `https://open.spotify.com/embed/${kind}/${id}?theme=0`,
+  };
+}
+
+/**
  * Analyzes any web URL and categorizes its media type with optimal embed/streaming details
  */
 export function parseMediaUrl(url: string): ParsedMedia {
@@ -62,6 +82,18 @@ export function parseMediaUrl(url: string): ParsedMedia {
       thumbnailUrl: `https://img.youtube.com/vi/${ytId}/maxresdefault.jpg`,
       directUrl: cleanUrl,
       defaultTitle: `YouTube Media (${ytId})`,
+    };
+  }
+
+  // 1b. Spotify Playlist / Album / Track
+  const spotifyInfo = extractSpotifyInfo(cleanUrl);
+  if (spotifyInfo) {
+    return {
+      type: 'spotify',
+      id: spotifyInfo.id,
+      embedUrl: spotifyInfo.embedUrl,
+      directUrl: cleanUrl,
+      defaultTitle: `Spotify ${spotifyInfo.kind.charAt(0).toUpperCase() + spotifyInfo.kind.slice(1)}`,
     };
   }
 

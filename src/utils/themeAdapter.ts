@@ -1,4 +1,10 @@
-import type { ClockCustomSettings, ShadowStyleType } from './countdown';
+import type {
+  ClockCustomSettings,
+  ShadowStyleType,
+  ClockSurfaceStyle,
+  ClockSeparatorStyle,
+  ClockVerticalPosition,
+} from './countdown';
 
 export type ClockStylePreset =
   | 'liquid_glass'
@@ -25,7 +31,12 @@ export type ClockStylePreset =
   | 'sakura_zen'
   | 'cosmic_void'
   | 'electric_storm'
-  | 'phantom_stealth';
+  | 'phantom_stealth'
+  | 'candlelit_parchment'
+  | 'matcha_moss'
+  | 'espresso_velvet'
+  | 'midnight_lamp'
+  | 'seoul_sunrise';
 
 export type ThemeTone = 'dark' | 'mid' | 'bright';
 
@@ -51,6 +62,18 @@ export interface ClockTheme {
   tone: ThemeTone;
   scrimOpacity: number;
   scrimTint: string;
+  // Enhanced Clock Options (Available in Both Modes)
+  useGradientDigits: boolean;
+  clockSurface: ClockSurfaceStyle;
+  separatorStyle: ClockSeparatorStyle;
+  pulseSeparator: boolean;
+  showLabels: boolean;
+  labelCase: 'uppercase' | 'lowercase';
+  showSeconds: boolean;
+  verticalPosition: ClockVerticalPosition;
+  bgDimmer: number;
+  bgBlur: number;
+  bgWarmth: number;
   // Shadow Effects
   shadowStyle: ShadowStyleType;
   shadowBlur: number;
@@ -80,6 +103,7 @@ export interface PresetInfo {
   scrimTint: string;
   defaultShadowStyle: ShadowStyleType;
   tag: string;
+  isCozy?: boolean;
 }
 
 /**
@@ -552,6 +576,101 @@ export const CLOCK_PRESETS: Record<ClockStylePreset, PresetInfo> = {
     defaultShadowStyle: 'ambient',
     tag: 'Stealth',
   },
+  candlelit_parchment: {
+    label: 'Candlelit Parchment',
+    desc: 'Warm cream numerals with soft amber hearth aura calibrated for long cozy study sessions',
+    icon: '🕯️',
+    primary: '#fcd34d',
+    secondary: '#b45309',
+    digitColor: '#fffbeb',
+    titleColor: '#fef3c7',
+    fontFamily: 'Cormorant Garamond',
+    titleFontFamily: 'Cormorant Garamond',
+    fontWeight: 600,
+    letterSpacing: '-0.02em',
+    tone: 'dark',
+    scrimOpacity: 0.28,
+    scrimTint: '16, 10, 4',
+    defaultShadowStyle: 'ambient',
+    tag: 'Cozy Study',
+    isCozy: true,
+  },
+  matcha_moss: {
+    label: 'Matcha & Moss',
+    desc: 'Soft botanical sage and warm stone typography for calm, low-fatigue daytime reading',
+    icon: '🍵',
+    primary: '#bef264',
+    secondary: '#4d7c0f',
+    digitColor: '#f7fee7',
+    titleColor: '#ecfccb',
+    fontFamily: 'Inter',
+    titleFontFamily: 'Cormorant Garamond',
+    fontWeight: 600,
+    letterSpacing: '-0.03em',
+    tone: 'mid',
+    scrimOpacity: 0.30,
+    scrimTint: '8, 14, 8',
+    defaultShadowStyle: 'ambient',
+    tag: 'Cozy Study',
+    isCozy: true,
+  },
+  espresso_velvet: {
+    label: 'Espresso Velvet',
+    desc: 'Toasted caramel warmth and soft almond serif numerals evoking a quiet rainy café desk',
+    icon: '☕',
+    primary: '#fdba74',
+    secondary: '#9a3412',
+    digitColor: '#fff7ed',
+    titleColor: '#ffedd5',
+    fontFamily: 'Cormorant Garamond',
+    titleFontFamily: 'Inter',
+    fontWeight: 700,
+    letterSpacing: '-0.025em',
+    tone: 'dark',
+    scrimOpacity: 0.32,
+    scrimTint: '14, 8, 5',
+    defaultShadowStyle: 'deep',
+    tag: 'Cozy Study',
+    isCozy: true,
+  },
+  midnight_lamp: {
+    label: 'Midnight Desk Lamp',
+    desc: 'Low-glare warm peach amber tuned specifically to minimize blue-light eye strain at night',
+    icon: '🌙',
+    primary: '#fb923c',
+    secondary: '#7c2d12',
+    digitColor: '#ffedd5',
+    titleColor: '#fed7aa',
+    fontFamily: 'Space Grotesk',
+    titleFontFamily: 'Space Grotesk',
+    fontWeight: 600,
+    letterSpacing: '-0.03em',
+    tone: 'dark',
+    scrimOpacity: 0.36,
+    scrimTint: '12, 7, 4',
+    defaultShadowStyle: 'ambient',
+    tag: 'Night Study',
+    isCozy: true,
+  },
+  seoul_sunrise: {
+    label: 'Seoul Sunrise',
+    desc: 'Crisp pure-white Space Grotesk numerals floating effortlessly over twilight dusk backdrops',
+    icon: '🌅',
+    primary: '#f9a8d4',
+    secondary: '#a78bfa',
+    digitColor: '#ffffff',
+    titleColor: '#ffffff',
+    fontFamily: 'Space Grotesk',
+    titleFontFamily: 'Space Grotesk',
+    fontWeight: 700,
+    letterSpacing: '-0.03em',
+    tone: 'mid',
+    scrimOpacity: 0.22,
+    scrimTint: '12, 8, 22',
+    defaultShadowStyle: 'deep',
+    tag: 'StudyWithMe Vibe',
+    isCozy: true,
+  },
 };
 
 export function getAdaptedTheme(
@@ -603,29 +722,43 @@ export function getAdaptedTheme(
   const titleColor = custom.titleColor || presetConfig.titleColor || '#ffffff';
   const titleFontFamily = custom.titleFontFamily || presetConfig.titleFontFamily || presetConfig.fontFamily;
   const fontFamily = custom.fontFamily || presetConfig.fontFamily || 'Inter';
+  const digitColor = custom.digitColor || presetConfig.digitColor || '#ffffff';
+  const fontWeight = custom.fontWeight || presetConfig.fontWeight || 700;
+  const letterSpacing = custom.letterSpacing || presetConfig.letterSpacing || '-0.02em';
 
   return {
     name: presetConfig.label,
     preset,
     primaryColor: primary,
     secondaryColor: secondary,
-    digitColor: presetConfig.digitColor || '#ffffff',
+    digitColor,
     glowFilter: `drop-shadow(0 0 ${glowBlur1}px ${hexToRgba(primary, 0.35)}) drop-shadow(0 0 ${glowBlur2}px ${hexToRgba(primary, 0.18)})`,
     boxShadow: 'none',
     borderColor: 'transparent',
     badgeColor: 'transparent',
     bgCard: 'transparent',
-    separatorColor: primary,
+    separatorColor: custom.primaryColor ? primary : digitColor,
     accentHex,
     brightness: brightnessMultiplier,
     scale: custom.scale ?? 1.0,
     transparency: custom.transparency ?? 1.0,
     fontFamily,
-    fontWeight: presetConfig.fontWeight,
-    letterSpacing: presetConfig.letterSpacing,
+    fontWeight,
+    letterSpacing,
     tone: presetConfig.tone,
     scrimOpacity: presetConfig.scrimOpacity,
     scrimTint: presetConfig.scrimTint,
+    useGradientDigits: Boolean(custom.useGradientDigits),
+    clockSurface: custom.clockSurface || 'borderless',
+    separatorStyle: custom.separatorStyle || 'colon',
+    pulseSeparator: Boolean(custom.pulseSeparator),
+    showLabels: custom.showLabels !== false,
+    labelCase: custom.labelCase || 'uppercase',
+    showSeconds: custom.showSeconds !== false,
+    verticalPosition: custom.verticalPosition || 'center',
+    bgDimmer: custom.bgDimmer ?? 0,
+    bgBlur: custom.bgBlur ?? 0,
+    bgWarmth: custom.bgWarmth ?? 0,
     shadowStyle,
     shadowBlur,
     shadowOpacity,

@@ -268,5 +268,13 @@ export function sanitizeProfileForFirestore(profile: UserProfile): UserProfile {
     sanitized.preferences.activeCustomImageUrl = sanitized.preferences.activeCustomImageId || '';
   }
 
+  if (
+    sanitized.preferences?.pomodoroCustomImageUrl &&
+    (sanitized.preferences.pomodoroCustomImageUrl.startsWith('data:') && sanitized.preferences.pomodoroCustomImageUrl.length > 30000 ||
+     sanitized.preferences.pomodoroCustomImageUrl.startsWith('blob:'))
+  ) {
+    sanitized.preferences.pomodoroCustomImageUrl = sanitized.preferences.pomodoroCustomImageId || '';
+  }
+
   return sanitized;
 }

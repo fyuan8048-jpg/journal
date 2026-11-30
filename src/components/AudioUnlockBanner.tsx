@@ -4,15 +4,21 @@ import { soundEngine } from '../audio/soundEngine';
 interface AudioUnlockBannerProps {
   onDismiss: () => void;
   onEnableAudio: () => void;
+  liftForCenterDock?: boolean;
 }
 
 export const AudioUnlockBanner: React.FC<AudioUnlockBannerProps> = ({
   onDismiss,
   onEnableAudio,
+  liftForCenterDock = false,
 }) => {
   return (
-    <div className="fixed bottom-16 sm:bottom-6 inset-x-0 z-40 flex justify-center px-4 pointer-events-none">
-      <div className="pointer-events-auto max-w-md w-full px-4 py-3 rounded-2xl bg-neutral-950/80 border border-white/15 shadow-[0_12px_40px_rgba(0,0,0,0.6)] backdrop-blur-2xl text-white flex flex-col sm:flex-row items-center justify-between gap-3 animate-sheet-up">
+    <div
+      className={`fixed ${
+        liftForCenterDock ? 'bottom-[10.5rem] sm:bottom-20' : 'bottom-20 sm:bottom-6'
+      } inset-x-0 z-40 flex justify-center px-4 pointer-events-none`}
+    >
+      <div className="pointer-events-auto max-w-md sm:max-w-sm w-full px-4 py-3 rounded-2xl bg-neutral-950/80 border border-white/15 shadow-[0_12px_40px_rgba(0,0,0,0.6)] backdrop-blur-2xl text-white flex flex-col sm:flex-row items-center justify-between gap-3 animate-sheet-up">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-emerald-300 shrink-0">
             <Volume2 className="w-4 h-4" />

@@ -28,11 +28,12 @@ interface BackgroundModalProps {
   onClose: () => void;
   onOpenInterests: () => void;
   activeBackground: BackgroundItem;
-  setActiveBackground: (bg: BackgroundItem) => void;
+  setActiveBackground: (bg: BackgroundItem, asMotion?: boolean) => void;
   activeCustomUrl?: string;
-  setActiveCustomUrl: (url: string | undefined, mediaMeta?: { isVideo?: boolean; isYouTube?: boolean; youTubeId?: string; name?: string }) => void;
+  setActiveCustomUrl: (url: string | undefined, mediaMeta?: { isVideo?: boolean; isYouTube?: boolean; youTubeId?: string; name?: string; id?: string }) => void;
   initialTab?: TabType;
   activeCountdown?: { id: string; title: string; category?: string };
+  appMode?: 'countdown' | 'pomodoro';
 }
 
 export type TabType = 'curated' | 'web' | 'custom' | 'daily';
@@ -43,8 +44,8 @@ const SEARCH_SUGGESTIONS = [
   'Secret Wars Battleworld',
   'Cyberpunk Neo City',
   'Gothic Castle Throne',
-  'Cosmic Incursion Galaxy',
-  'Classic Vintage Marvel'
+  'Seoul Sunset Skyline',
+  'Cozy Aesthetic Cafe',
 ];
 
 export const BackgroundModal: React.FC<BackgroundModalProps> = ({
@@ -57,6 +58,7 @@ export const BackgroundModal: React.FC<BackgroundModalProps> = ({
   setActiveCustomUrl,
   initialTab = 'curated',
   activeCountdown,
+  appMode = 'countdown',
 }) => {
   const { currentUser, addCustomImage, removeCustomImage, saveRotationArtwork, updatePreferences } = useAuth();
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
@@ -92,8 +94,13 @@ export const BackgroundModal: React.FC<BackgroundModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab || 'curated');
+      if (appMode === 'pomodoro') {
+        setCuratedFilter('cozy');
+      } else {
+        setCuratedFilter('all');
+      }
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, appMode]);
 
   // Load artworks matched to active countdown when Web tab is opened or countdown changes
   useEffect(() => {
@@ -129,56 +136,25 @@ export const BackgroundModal: React.FC<BackgroundModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Unified Wallpaper & Video Activators
+  // Unified Wallpaper & Video Activators (delegates persistence & mode-separation to App handlers)
   const handleSelectCustom = (url: string, name?: string, isVideo?: boolean, isYouTube?: boolean, youTubeId?: string, mediaId?: string) => {
     const matched = customImages.find(i => i.url === url || i.id === url || (mediaId && i.id === mediaId));
     const finalIsYouTube = isYouTube !== undefined ? isYouTube : Boolean(matched?.isYouTube);
     const finalYouTubeId = youTubeId || matched?.youTubeId;
     const finalIsVideo = isVideo !== undefined ? isVideo : Boolean(matched?.isVideo || finalIsYouTube || url.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i));
-    setActiveCustomUrl(url, { isVideo: finalIsVideo, isYouTube: finalIsYouTube, youTubeId: finalYouTubeId, name });
-    updatePreferences({
-      activeCustomImageUrl: url,
-      activeCustomImageId: mediaId || matched?.id,
-      activeCustomMediaIsVideo: finalIsVideo,
-      activeCustomMediaIsYouTube: finalIsYouTube,
-      activeCustomMediaYouTubeId: finalYouTubeId,
-      bgMotionEnabled: finalIsVideo,
-      activeBackgroundId: undefined,
-    });
-    soundEngine.playSelect();
+    setActiveCustomUrl(url, { isVideo: finalIsVideo, isYouTube: finalIsYouTube, youTubeId: finalYouTubeId, name, id: mediaId || matched?.id });
     showToast(`✓ Wallpaper applied: ${name || 'Custom Media'}`);
   };
 
   const handleSelectCurated = (item: BackgroundItem, asMotion?: boolean) => {
-    setActiveBackground(item);
-    setActiveCustomUrl(undefined);
+    setActiveBackground(item, asMotion);
     const isVid = asMotion !== undefined ? asMotion : Boolean(item.isVideo);
-    updatePreferences({
-      activeBackgroundId: item.id,
-      activeCustomImageUrl: undefined,
-      activeCustomImageId: undefined,
-      activeCustomMediaIsVideo: isVid,
-      activeCustomMediaIsYouTube: Boolean(item.isYouTube),
-      activeCustomMediaYouTubeId: item.youTubeId,
-      bgMotionEnabled: isVid,
-    });
-    soundEngine.playSelect();
     showToast(`✓ ${isVid ? 'Motion Background' : 'Artwork'} applied: ${item.title}`);
   };
 
   const handleSelectDaily = (item: BackgroundItem) => {
     setActiveBackground(item);
-    setActiveCustomUrl(undefined);
-    updatePreferences({
-      activeBackgroundId: item.id,
-      activeCustomImageUrl: undefined,
-      activeCustomImageId: undefined,
-      activeCustomMediaIsVideo: Boolean(item.isVideo),
-      activeCustomMediaIsYouTube: Boolean(item.isYouTube),
-      activeCustomMediaYouTubeId: item.youTubeId,
-      lastRotationTimestamp: Date.now()
-    });
-    soundEngine.playSelect();
+    updatePreferences({ lastRotationTimestamp: Date.now() });
     showToast(`✓ Daily wallpaper applied: ${item.title}`);
   };
 
@@ -462,6 +438,7 @@ export const BackgroundModal: React.FC<BackgroundModalProps> = ({
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs scrollbar-none">
                 {[
                   { id: 'all', label: `All Artworks (${CURATED_BACKGROUNDS.length})` },
+                  { id: 'cozy', label: '☕ Cozy Study' },
                   { id: 'video', label: `▶ Motion Loops (${CURATED_BACKGROUNDS.filter(b => b.isVideo && !b.isYouTube).length})` },
                   { id: 'youtube', label: `▶ YouTube 4K (${CURATED_BACKGROUNDS.filter(b => b.isYouTube).length})` },
                   { id: 'doom', label: 'Doctor Doom' },

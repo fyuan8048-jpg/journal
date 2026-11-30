@@ -1,10 +1,12 @@
 import React from 'react';
 import { Play, Pause, SkipForward, Disc, Sliders, VolumeX } from 'lucide-react';
 import { type MusicTrack, soundEngine, BUILTIN_MUSIC_TRACKS } from '../audio/soundEngine';
+import type { AppMode } from '../utils/countdown';
 import { useAuth } from '../context/AuthContext';
 import { get as idbGet } from 'idb-keyval';
 
 interface MusicPlayerDockProps {
+  appMode?: AppMode;
   currentTrack: MusicTrack;
   setCurrentTrack: (track: MusicTrack) => void;
   isMusicPlaying: boolean;
@@ -18,6 +20,7 @@ interface MusicPlayerDockProps {
 }
 
 export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
+  appMode = 'countdown',
   currentTrack,
   setCurrentTrack,
   isMusicPlaying,
@@ -30,9 +33,26 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
   onHudHoverChange,
 }) => {
   const { updatePreferences, currentUser } = useAuth();
+  const isPomodoro = appMode === 'pomodoro';
+
+  const persistMusicState = (track: MusicTrack, playing: boolean) => {
+    if (isPomodoro) {
+      updatePreferences({
+        pomodoroMusicTrackId: track.id,
+        pomodoroMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+        pomodoroIsMusicPlaying: playing,
+      });
+    } else {
+      updatePreferences({
+        currentMusicTrackId: track.id,
+        currentMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+        isMusicPlaying: playing,
+      });
+    }
+  };
 
   const resolvePlayableTrack = async (track: MusicTrack): Promise<MusicTrack> => {
-    if (!track.isCustom || track.isYouTube || track.url.startsWith('synthetic:')) {
+    if (!track.isCustom || track.isYouTube || track.isSpotify || track.url.startsWith('synthetic:')) {
       return track;
     }
     if (track.url && !track.url.startsWith('blob:')) {
@@ -53,7 +73,7 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
     if (!next) {
       setIsMusicPlaying(false);
       soundEngine.pauseMusic();
-      updatePreferences({ isMusicPlaying: false, currentMusicTrackId: currentTrack.id });
+      persistMusicState(currentTrack, false);
       return;
     }
 
@@ -63,11 +83,7 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
     }
     setIsMusicPlaying(true);
     soundEngine.playTrack(playable);
-    updatePreferences({
-      isMusicPlaying: true,
-      currentMusicTrackId: playable.id,
-      currentMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
-    });
+    persistMusicState(playable, true);
   };
 
   const handleNextTrack = async () => {
@@ -81,11 +97,7 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
     setCurrentTrack(nextTrack);
     soundEngine.playTrack(nextTrack);
     setIsMusicPlaying(true);
-    updatePreferences({
-      currentMusicTrackId: nextTrack.id,
-      currentMusicYouTubeId: nextTrack.isYouTube ? nextTrack.youTubeId : undefined,
-      isMusicPlaying: true,
-    });
+    persistMusicState(nextTrack, true);
     soundEngine.playSelect();
   };
 
@@ -103,22 +115,31 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
       {/* Disc trigger */}
       <button
         onClick={onOpenSoundStudio}
-        className={`w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-emerald-300 hover:bg-white/20 transition-all ${
+        className={`w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center ${
+          isPomodoro ? 'text-amber-300' : 'text-emerald-300'
+        } hover:bg-white/20 transition-all ${
           isMusicPlaying ? 'animate-spin' : ''
         }`}
         style={{ animationDuration: '6s' }}
-        title="Open Sound & Soundtrack Studio"
+        title={`Open ${isPomodoro ? 'Cozy Focus' : 'Countdown'} Sound & Soundtrack Studio`}
       >
         <Disc className="w-4 h-4" />
       </button>
 
       {/* Track title */}
-      <div onClick={onOpenSoundStudio} className="cursor-pointer max-w-[140px] pr-1">
+      <div onClick={onOpenSoundStudio} className="cursor-pointer max-w-[150px] pr-1">
         <p className="text-[11px] font-medium text-white/95 truncate leading-tight">
           {currentTrack.title}
         </p>
         <p className="text-[9px] text-white/50 truncate">
-          {isMusicPlaying ? (isMusicMuted ? 'Playing (Muted)' : 'Playing') : 'Paused'} • {currentTrack.artist}
+          {currentTrack.isSpotify
+            ? 'Spotify Player'
+            : isMusicPlaying
+            ? isMusicMuted
+              ? 'Playing (Muted)'
+              : 'Playing'
+            : 'Paused'}{' '}
+          • {currentTrack.artist}
         </p>
       </div>
 
@@ -138,13 +159,15 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
           </button>
         )}
 
-        <button
-          onClick={() => { void handleTogglePlay(); }}
-          className="w-7 h-7 rounded-full bg-white/90 hover:bg-white text-black flex items-center justify-center font-bold transition-transform hover:scale-105"
-          title={isMusicPlaying ? 'Pause Music' : 'Play Soundtrack'}
-        >
-          {isMusicPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
-        </button>
+        {!currentTrack.isSpotify && (
+          <button
+            onClick={() => { void handleTogglePlay(); }}
+            className="w-7 h-7 rounded-full bg-white/90 hover:bg-white text-black flex items-center justify-center font-bold transition-transform hover:scale-105"
+            title={isMusicPlaying ? 'Pause Music' : 'Play Soundtrack'}
+          >
+            {isMusicPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+          </button>
+        )}
 
         <button
           onClick={() => { void handleNextTrack(); }}

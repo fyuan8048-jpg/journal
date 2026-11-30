@@ -17,13 +17,24 @@ import {
   BookmarkCheck,
 } from 'lucide-react';
 import { CLOCK_PRESETS, type ClockStylePreset, buildTextShadow } from '../utils/themeAdapter';
-import type { ClockCustomSettings, CountdownEvent, ShadowStyleType } from '../utils/countdown';
+import {
+  type AppMode,
+  type ClockCustomSettings,
+  type ClockSeparatorStyle,
+  type ClockSurfaceStyle,
+  type ClockVerticalPosition,
+  type CountdownEvent,
+  type ShadowStyleType,
+  DEFAULT_CLOCK_CUSTOM_SETTINGS,
+  DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS,
+} from '../utils/countdown';
 import { soundEngine } from '../audio/soundEngine';
 import { useAuth } from '../context/AuthContext';
 
 interface ClockCustomizerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  appMode?: AppMode;
   clockPreset: ClockStylePreset;
   setClockPreset: (preset: ClockStylePreset) => void;
   customSettings: ClockCustomSettings;
@@ -67,6 +78,7 @@ const FONTS = [
 export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
   isOpen,
   onClose,
+  appMode = 'countdown',
   clockPreset,
   setClockPreset,
   customSettings,
@@ -141,30 +153,25 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
   };
 
   const handleReset = () => {
-    setCustomSettings({
-      primaryColor: '',
-      glowColor: '',
-      brightness: 1.0,
-      scale: 1.0,
-      transparency: 1.0,
-      fontFamily: '',
-      shadowStyle: undefined,
-      shadowBlur: 14,
-      shadowOpacity: 0.85,
-      titleScale: 1.0,
-      titleBrightness: 1.0,
-      titleTransparency: 1.0,
-      titleColor: '',
-      titleFontFamily: '',
-    });
-    setClockPreset('liquid_glass');
+    if (appMode === 'pomodoro') {
+      setCustomSettings({ ...DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS });
+      setClockPreset('seoul_sunrise');
+    } else {
+      setCustomSettings({ ...DEFAULT_CLOCK_CUSTOM_SETTINGS });
+      setClockPreset('liquid_glass');
+    }
   };
 
   const presetInfo = CLOCK_PRESETS[clockPreset] || CLOCK_PRESETS.liquid_glass;
   const activeColor = customSettings.primaryColor || presetInfo.primary || '#e0f2fe';
+  const activeDigitColor = customSettings.digitColor || presetInfo.digitColor || '#ffffff';
   const activeTitleColor = customSettings.titleColor || presetInfo.titleColor || '#ffffff';
   const activeFont = customSettings.fontFamily || presetInfo.fontFamily || 'Inter';
   const activeTitleFont = customSettings.titleFontFamily || presetInfo.titleFontFamily || activeFont;
+  const activeWeight = customSettings.fontWeight || presetInfo.fontWeight || 700;
+  const activeSurface: ClockSurfaceStyle = customSettings.clockSurface || 'borderless';
+  const activeSeparator: ClockSeparatorStyle = customSettings.separatorStyle || 'colon';
+  const activeVerticalPos: ClockVerticalPosition = customSettings.verticalPosition || 'center';
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/25 backdrop-blur-[2px] animate-fade-in">
@@ -177,11 +184,22 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
               <Palette className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-black font-display text-white truncate">
-                Themes &amp; Typography Studio
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base sm:text-lg font-black font-display text-white truncate">
+                  Themes &amp; Clock Studio
+                </h2>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase shrink-0 border ${
+                    appMode === 'pomodoro'
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                      : 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                  }`}
+                >
+                  {appMode === 'pomodoro' ? 'Cozy Focus' : 'Countdown'}
+                </span>
+              </div>
               <p className="text-[11px] text-neutral-400 truncate">
-                Changes preview live on the canvas behind this drawer
+                Separate clock &amp; theme styling saved independently for {appMode === 'pomodoro' ? 'Pomodoro' : 'Countdown'}
               </p>
             </div>
           </div>
@@ -235,10 +253,11 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
             style={{ opacity: customSettings.transparency }}
           >
             <span
-              className="text-2xl sm:text-3xl font-bold"
+              className="text-2xl sm:text-3xl"
               style={{
                 fontFamily: activeFont,
-                color: presetInfo.digitColor || '#ffffff',
+                fontWeight: activeWeight,
+                color: activeDigitColor,
                 textShadow: buildTextShadow(
                   activeColor,
                   customSettings.brightness,
@@ -248,7 +267,7 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                 ),
               }}
             >
-              08 : 42 : 19
+              {appMode === 'pomodoro' ? '25 : 00' : '08 : 42 : 19'}
             </span>
           </div>
         </div>
@@ -598,9 +617,12 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                       setCustomSettings({
                         ...customSettings,
                         primaryColor: '',
+                        digitColor: '',
                         titleColor: '',
                         fontFamily: '',
                         titleFontFamily: '',
+                        fontWeight: undefined,
+                        letterSpacing: '',
                         shadowStyle: undefined,
                       });
                       soundEngine.playSelect();
@@ -674,7 +696,7 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
 
               {/* Exact HTML5 Color Picker */}
               <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-colors">
-                <span className="text-xs font-bold">Custom Hex:</span>
+                <span className="text-xs font-bold">Glow Hex:</span>
                 <input
                   type="color"
                   value={activeColor}
@@ -683,6 +705,64 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                 />
                 <span className="text-xs font-mono uppercase text-neutral-300">{activeColor}</span>
               </label>
+            </div>
+
+            {/* Independent Digit Face Color & Gradient Fill */}
+            <div className="pt-3 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="text-xs font-bold text-white">Digit Text Color &amp; Gradient</span>
+                <div className="flex items-center gap-3">
+                  {customSettings.digitColor && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomSettings({ ...customSettings, digitColor: '' })}
+                      className="text-[11px] text-neutral-400 hover:text-white underline"
+                    >
+                      Reset Digit Color
+                    </button>
+                  )}
+                  <label className="flex items-center gap-1.5 text-[11px] text-neutral-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(customSettings.useGradientDigits)}
+                      onChange={e => setCustomSettings({ ...customSettings, useGradientDigits: e.target.checked })}
+                      className="accent-emerald-400 rounded"
+                    />
+                    <span>Gradient Fill</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {['#ffffff', '#fef3c7', '#e0f2fe', '#fbcfe8', '#bbf7d0', '#fde68a', '#fda4af'].map(hex => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setCustomSettings({ ...customSettings, digitColor: hex })}
+                    className={`w-7 h-7 rounded-lg border-2 transition-transform hover:scale-110 flex items-center justify-center ${
+                      activeDigitColor.toLowerCase() === hex.toLowerCase()
+                        ? 'border-emerald-400 scale-110'
+                        : 'border-white/20'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                    title={`Digit Color ${hex}`}
+                  >
+                    {activeDigitColor.toLowerCase() === hex.toLowerCase() && (
+                      <Check className="w-3.5 h-3.5 text-black stroke-[3]" />
+                    )}
+                  </button>
+                ))}
+                <label className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10">
+                  <span className="text-[11px] font-bold">Face Hex:</span>
+                  <input
+                    type="color"
+                    value={activeDigitColor}
+                    onChange={e => setCustomSettings({ ...customSettings, digitColor: e.target.value })}
+                    className="w-5 h-5 rounded border-none bg-transparent cursor-pointer"
+                  />
+                  <span className="text-[11px] font-mono uppercase text-neutral-300">{activeDigitColor}</span>
+                </label>
+              </div>
             </div>
           </div>
 
@@ -970,6 +1050,271 @@ export const ClockCustomizerModal: React.FC<ClockCustomizerModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Font Weight & Letter Spacing */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3">
+              <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
+                <div className="flex justify-between text-[11px]">
+                  <span className="font-bold text-white">Digit Weight</span>
+                  <span className="font-mono text-emerald-400">{activeWeight}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { label: 'Light', val: 300 },
+                    { label: 'Regular', val: 400 },
+                    { label: 'Medium', val: 500 },
+                    { label: 'Semi', val: 600 },
+                    { label: 'Bold', val: 700 },
+                    { label: 'Black', val: 900 },
+                  ].map(w => (
+                    <button
+                      key={w.val}
+                      type="button"
+                      onClick={() => setCustomSettings({ ...customSettings, fontWeight: w.val })}
+                      className={`py-1 rounded-lg text-[10px] border transition-colors ${
+                        activeWeight === w.val
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-bold'
+                          : 'bg-black/40 border-white/10 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
+                <div className="flex justify-between text-[11px]">
+                  <span className="font-bold text-white">Letter Spacing</span>
+                  <span className="font-mono text-emerald-400">
+                    {customSettings.letterSpacing || presetInfo.letterSpacing}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { label: 'Tight', val: '-0.05em' },
+                    { label: 'Balanced', val: '-0.02em' },
+                    { label: 'Editorial', val: '0.02em' },
+                    { label: 'Airy', val: '0.08em' },
+                  ].map(sp => (
+                    <button
+                      key={sp.val}
+                      type="button"
+                      onClick={() => setCustomSettings({ ...customSettings, letterSpacing: sp.val })}
+                      className={`py-1 rounded-lg text-[10px] border transition-colors ${
+                        (customSettings.letterSpacing || presetInfo.letterSpacing) === sp.val
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-bold'
+                          : 'bg-black/40 border-white/10 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {sp.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 9. CLOCK SURFACE, SEPARATOR, LABELS & STAGE ALIGNMENT (Both Modes) */}
+          <div className="p-4 rounded-2xl bg-white/[0.03] border border-sky-500/35 space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-widest text-sky-300 flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5" />
+                9. Surface, Separator &amp; Layout
+              </span>
+              <span className="text-[10px] text-neutral-400 font-mono">Both Modes</span>
+            </div>
+
+            {/* Surface Material */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold text-neutral-300 block">Clock Surface Material</span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: 'borderless', label: 'Borderless' },
+                    { id: 'glass_pill', label: 'Glass Pill' },
+                    { id: 'glass_pods', label: 'Frosted Pods' },
+                    { id: 'outline', label: 'Hollow Outline' },
+                  ] as { id: ClockSurfaceStyle; label: string }[]
+                ).map(surf => (
+                  <button
+                    key={surf.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setCustomSettings({ ...customSettings, clockSurface: surf.id });
+                    }}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-semibold transition-all ${
+                      activeSurface === surf.id
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-100'
+                        : 'bg-black/40 border-white/10 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {surf.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Separator Glyph & Pulse */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-semibold text-neutral-300 block">Separator Glyph</span>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'colon', label: ':' },
+                      { id: 'dot', label: '·' },
+                      { id: 'slash', label: '/' },
+                      { id: 'pipe', label: '|' },
+                      { id: 'none', label: 'Space' },
+                    ] as { id: ClockSeparatorStyle; label: string }[]
+                  ).map(sep => (
+                    <button
+                      key={sep.id}
+                      type="button"
+                      onClick={() => setCustomSettings({ ...customSettings, separatorStyle: sep.id })}
+                      className={`flex-1 py-1.5 rounded-xl border text-xs font-mono font-bold transition-all ${
+                        activeSeparator === sep.id
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-100'
+                          : 'bg-black/40 border-white/10 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {sep.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-semibold text-neutral-300 block">Vertical Stage Position</span>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'top', label: 'Upper' },
+                      { id: 'center', label: 'Center' },
+                      { id: 'bottom', label: 'Lower' },
+                    ] as { id: ClockVerticalPosition; label: string }[]
+                  ).map(pos => (
+                    <button
+                      key={pos.id}
+                      type="button"
+                      onClick={() => setCustomSettings({ ...customSettings, verticalPosition: pos.id })}
+                      className={`flex-1 py-1.5 rounded-xl border text-[11px] font-semibold transition-all ${
+                        activeVerticalPos === pos.id
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-100'
+                          : 'bg-black/40 border-white/10 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {pos.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Toggles: Show Seconds, Show Labels, Lowercase Labels, Pulse Separator */}
+            <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/10 cursor-pointer">
+                <span className="text-neutral-200 font-medium">Show Seconds</span>
+                <input
+                  type="checkbox"
+                  checked={customSettings.showSeconds !== false}
+                  onChange={e => setCustomSettings({ ...customSettings, showSeconds: e.target.checked })}
+                  className="accent-sky-400 rounded"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/10 cursor-pointer">
+                <span className="text-neutral-200 font-medium">Show Unit Labels</span>
+                <input
+                  type="checkbox"
+                  checked={customSettings.showLabels !== false}
+                  onChange={e => setCustomSettings({ ...customSettings, showLabels: e.target.checked })}
+                  className="accent-sky-400 rounded"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/10 cursor-pointer">
+                <span className="text-neutral-200 font-medium">Lowercase Labels</span>
+                <input
+                  type="checkbox"
+                  checked={(customSettings.labelCase || 'uppercase') === 'lowercase'}
+                  onChange={e =>
+                    setCustomSettings({
+                      ...customSettings,
+                      labelCase: e.target.checked ? 'lowercase' : 'uppercase',
+                    })
+                  }
+                  className="accent-sky-400 rounded"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/10 cursor-pointer">
+                <span className="text-neutral-200 font-medium">Pulse Separator</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(customSettings.pulseSeparator)}
+                  onChange={e => setCustomSettings({ ...customSettings, pulseSeparator: e.target.checked })}
+                  className="accent-sky-400 rounded"
+                />
+              </label>
+            </div>
+
+            {/* Per-Mode Background Comfort Overlay */}
+            <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-white/10">
+              <label className="space-y-1">
+                <div className="flex justify-between text-[10px] text-neutral-300">
+                  <span>Dimmer</span>
+                  <span className="font-mono text-sky-300">
+                    {Math.round((customSettings.bgDimmer ?? 0) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="0.65"
+                  step="0.02"
+                  value={customSettings.bgDimmer ?? 0}
+                  onChange={e => setCustomSettings({ ...customSettings, bgDimmer: parseFloat(e.target.value) })}
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <div className="flex justify-between text-[10px] text-neutral-300">
+                  <span>Soft Blur</span>
+                  <span className="font-mono text-sky-300">{customSettings.bgBlur ?? 0}px</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="14"
+                  step="1"
+                  value={customSettings.bgBlur ?? 0}
+                  onChange={e => setCustomSettings({ ...customSettings, bgBlur: parseInt(e.target.value, 10) })}
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <div className="flex justify-between text-[10px] text-neutral-300">
+                  <span>Warm Tint</span>
+                  <span className="font-mono text-amber-300">
+                    {Math.round((customSettings.bgWarmth ?? 0) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="0.45"
+                  step="0.02"
+                  value={customSettings.bgWarmth ?? 0}
+                  onChange={e => setCustomSettings({ ...customSettings, bgWarmth: parseFloat(e.target.value) })}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </label>
             </div>
           </div>
         </div>

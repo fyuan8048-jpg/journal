@@ -1,12 +1,14 @@
 import React from 'react';
-import { X, Volume2, VolumeX, Sparkles, Sliders, Layers, Music, Clock } from 'lucide-react';
+import { X, Volume2, VolumeX, Sparkles, Sliders, Layers, Music, Clock, Coffee } from 'lucide-react';
 import { soundEngine, type SoundEffectType } from '../audio/soundEngine';
 import { CLOCK_PRESETS, type ClockStylePreset } from '../utils/themeAdapter';
+import { type AppMode, type PomodoroSettings, DEFAULT_POMODORO_SETTINGS } from '../utils/countdown';
 import { useAuth } from '../context/AuthContext';
 
 interface SettingsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  appMode?: AppMode;
   // Clock Sound Channel
   clockVolume: number;
   setClockVolume: (vol: number) => void;
@@ -26,11 +28,15 @@ interface SettingsDrawerProps {
   setClockPreset: (preset: ClockStylePreset) => void;
   includeYears: boolean;
   setIncludeYears: (inc: boolean) => void;
+  // Cozy Pomodoro Settings
+  pomodoroSettings?: PomodoroSettings;
+  onUpdatePomodoroSettings?: (partial: Partial<PomodoroSettings>) => void;
 }
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   isOpen,
   onClose,
+  appMode = 'countdown',
   clockVolume,
   setClockVolume,
   isClockMuted,
@@ -47,6 +53,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   setClockPreset,
   includeYears,
   setIncludeYears,
+  pomodoroSettings = DEFAULT_POMODORO_SETTINGS,
+  onUpdatePomodoroSettings,
 }) => {
   const { currentUser, updatePreferences } = useAuth();
   const isAutoRotate = currentUser?.preferences?.autoRotate24h !== false;
@@ -56,7 +64,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const handleSoundChange = (type: SoundEffectType) => {
     setSoundType(type);
     soundEngine.setSoundType(type);
-    updatePreferences({ soundType: type });
     if (type !== 'none') {
       soundEngine.playTick();
     }
@@ -65,39 +72,33 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const handleClockVolumeChange = (newVol: number) => {
     setClockVolume(newVol);
     soundEngine.setClockVolume(newVol);
-    updatePreferences({ volume: newVol });
   };
 
   const handleClockMuteToggle = () => {
     const next = !isClockMuted;
     setIsClockMuted(next);
     soundEngine.setClockMuted(next);
-    updatePreferences({ isMuted: next });
   };
 
   const handleMusicVolumeChange = (newVol: number) => {
     setMusicVolume(newVol);
     soundEngine.setMusicVolume(newVol);
-    updatePreferences({ musicVolume: newVol });
   };
 
   const handleMusicMuteToggle = () => {
     const next = !isMusicMuted;
     setIsMusicMuted(next);
     soundEngine.setMusicMuted(next);
-    updatePreferences({ isMusicMuted: next });
   };
 
   const handleDroneToggle = () => {
     const next = !ambientDrone;
     setAmbientDrone(next);
     soundEngine.toggleDrone(next);
-    updatePreferences({ ambientDrone: next });
   };
 
   const handlePresetChange = (preset: ClockStylePreset) => {
     setClockPreset(preset);
-    updatePreferences({ clockPreset: preset });
     soundEngine.playSelect();
   };
 
@@ -117,6 +118,15 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           <div className="flex items-center gap-2.5">
             <Sliders className="w-5 h-5 text-emerald-400" />
             <h2 className="text-xl font-black font-display text-white">Chrono Console</h2>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${
+                appMode === 'pomodoro'
+                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                  : 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+              }`}
+            >
+              {appMode === 'pomodoro' ? 'Cozy Focus' : 'Countdown'}
+            </span>
           </div>
           <button
             onClick={onClose}
@@ -181,6 +191,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     { id: 'heartbeat', label: '💓 Heartbeat' },
                     { id: 'grandfather', label: '🕰️ Grandfather' },
                     { id: 'tachyon', label: '📡 Tachyon' },
+                    { id: 'wooden_tap', label: '🪵 Rosewood Tap' },
+                    { id: 'felt_piano', label: '🎹 Felt Piano' },
+                    { id: 'raindrop', label: '💧 Raindrop Pulse' },
+                    { id: 'none', label: '🔇 Silent' },
                   ].map(s => (
                     <button
                       key={s.id}
@@ -341,6 +355,137 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </button>
             </div>
           </div>
+
+          {/* 4. COZY POMODORO & STUDY COMFORT */}
+          {onUpdatePomodoroSettings && (
+            <div className="space-y-3 pt-4 border-t border-white/10">
+              <span className="text-xs font-bold uppercase tracking-widest text-amber-300 flex items-center gap-1.5">
+                <Coffee className="w-3.5 h-3.5" />
+                Cozy Focus &amp; Comfort
+              </span>
+
+              <div className="flex items-center justify-between p-3 rounded-xl bg-white/5 border border-white/10">
+                <div>
+                  <p className="text-xs font-bold text-white">Study Auto-Shift Atmosphere</p>
+                  <p className="text-[10px] text-neutral-400">
+                    Shift into cozy theme, warm tint &amp; ambient mix when entering Focus
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onUpdatePomodoroSettings({ cozyAutoShift: !pomodoroSettings.cozyAutoShift });
+                  }}
+                  className={`w-12 h-6 rounded-full transition-colors relative p-1 shrink-0 ${
+                    pomodoroSettings.cozyAutoShift ? 'bg-amber-400' : 'bg-neutral-800'
+                  }`}
+                >
+                  <div
+                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                      pomodoroSettings.cozyAutoShift ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <span className="text-[11px] font-semibold text-neutral-300 block">
+                  Auto-Shift Study Theme
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      'candlelit_parchment',
+                      'matcha_moss',
+                      'espresso_velvet',
+                      'midnight_lamp',
+                      'sakura_zen',
+                      'liquid_glass',
+                    ] as ClockStylePreset[]
+                  ).map((presetKey) => {
+                    const info = CLOCK_PRESETS[presetKey];
+                    const selected = pomodoroSettings.studyPreset === presetKey;
+                    return (
+                      <button
+                        key={presetKey}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playSelect();
+                          onUpdatePomodoroSettings({ studyPreset: presetKey });
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition-all ${
+                          selected
+                            ? 'bg-amber-400/20 border-amber-300/60 text-amber-100 font-semibold'
+                            : 'bg-black/40 border-white/10 text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        {info.icon} {info.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-3 rounded-xl bg-white/5 border border-white/10">
+                <div>
+                  <p className="text-xs font-bold text-white">Keep Screen Awake</p>
+                  <p className="text-[10px] text-neutral-400">
+                    Uses Wake Lock while a focus timer is running
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onUpdatePomodoroSettings({ enableWakeLock: !pomodoroSettings.enableWakeLock });
+                  }}
+                  className={`w-12 h-6 rounded-full transition-colors relative p-1 shrink-0 ${
+                    pomodoroSettings.enableWakeLock ? 'bg-amber-400' : 'bg-neutral-800'
+                  }`}
+                >
+                  <div
+                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                      pomodoroSettings.enableWakeLock ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between p-3 rounded-xl bg-white/5 border border-white/10">
+                <div>
+                  <p className="text-xs font-bold text-white">Break Desktop Notifications</p>
+                  <p className="text-[10px] text-neutral-400">
+                    Notify softly if tab is in background when phase ends
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    soundEngine.playUiClick();
+                    const next = !pomodoroSettings.enableNotifications;
+                    if (next && typeof window !== 'undefined' && 'Notification' in window) {
+                      if (Notification.permission === 'default') {
+                        try {
+                          await Notification.requestPermission();
+                        } catch {}
+                      }
+                    }
+                    onUpdatePomodoroSettings({ enableNotifications: next });
+                  }}
+                  className={`w-12 h-6 rounded-full transition-colors relative p-1 shrink-0 ${
+                    pomodoroSettings.enableNotifications ? 'bg-amber-400' : 'bg-neutral-800'
+                  }`}
+                >
+                  <div
+                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                      pomodoroSettings.enableNotifications ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}

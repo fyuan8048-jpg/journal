@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { useAuth, type JournalEntry } from '../context/AuthContext';
 import { soundEngine } from '../audio/soundEngine';
+import { DEFAULT_STUDY_STATS } from '../utils/countdown';
+import { StudyTrackerWidget } from './StudyTrackerWidget';
 import LiquidGlassCard from './ui/liquid-glass-card';
 import LiquidGlassBadge from './ui/liquid-glass-badge';
 
@@ -229,6 +231,12 @@ export const VisualJournalDrawer: React.FC<VisualJournalDrawerProps> = ({
 
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-6">
+          {/* Cozy Daily Study Rhythm Tracker */}
+          <StudyTrackerWidget
+            stats={currentUser?.preferences?.studyStats || DEFAULT_STUDY_STATS}
+            compact
+          />
+
           {/* New Entry Composer Form */}
           {isWritingNew && (
             <LiquidGlassCard variant="elevated" tone="smoked" className="p-5 rounded-2xl border border-purple-500/40 animate-in fade-in duration-200">
@@ -385,6 +393,16 @@ export const VisualJournalDrawer: React.FC<VisualJournalDrawerProps> = ({
                                   {entry.mood}
                                 </span>
                               )}
+
+                              {/* Tags Chips */}
+                              {(entry.tags || []).map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/30 text-amber-200"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
                             </div>
 
                             <h4 className="text-sm font-bold text-white font-display tracking-wide mt-1">

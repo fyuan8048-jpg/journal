@@ -1,4 +1,4 @@
-export type UserInterest = 'marvel' | 'comics' | 'doom' | 'secretwars' | 'darkart' | 'cyberpunk';
+export type UserInterest = 'marvel' | 'comics' | 'doom' | 'secretwars' | 'darkart' | 'cyberpunk' | 'cozy';
 
 export interface BackgroundItem {
   id: string;
@@ -50,6 +50,11 @@ export const INTEREST_CONFIG: Record<UserInterest, { label: string; icon: string
     label: 'Cyberpunk & Sci-Fi',
     icon: '🌆',
     desc: 'Neon-soaked streets, futuristic cityscapes, and dystopian sci-fi environments'
+  },
+  cozy: {
+    label: 'Cozy & Study Aesthetics',
+    icon: '☕',
+    desc: 'Seoul sunset skylines, rainy cafés, dark academia libraries, sakura evenings & warm hearths'
   }
 };
 
@@ -336,6 +341,98 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     artistCredit: 'Ambient Hearth Vault',
     description: 'Crackling warm hearth fire inside the stone halls of Castle Doomstadt.',
     palette: { primary: '#f59e0b', secondary: '#b45309', glowColor: 'rgba(245, 158, 11, 0.65)', badgeBg: 'rgba(180, 83, 9, 0.3)', accentHex: '#f59e0b' }
+  },
+
+  // Cozy & Study Aesthetics (StudyWithMe-Inspired)
+  {
+    id: 'cozy-seoul-sunrise',
+    title: 'Seoul Sunrise',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1554310603-d39d43033735?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: "Ciaran O'Brien · Unsplash",
+    description: 'Signature pink-violet Seoul skyline glow calibrated for calm Pomodoro focus.',
+    palette: { primary: '#f9a8d4', secondary: '#a78bfa', glowColor: 'rgba(249, 168, 212, 0.55)', badgeBg: 'rgba(167, 139, 250, 0.25)', accentHex: '#f9a8d4' }
+  },
+  {
+    id: 'cozy-aesthetic-cafe',
+    title: 'Aesthetic Cafeteria',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1453614512568-c4024d13c247?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Nafinia Putra · Unsplash',
+    description: 'Warm sunlit wooden coffee shop sanctuary for deep desk study.',
+    palette: { primary: '#fdba74', secondary: '#9a3412', glowColor: 'rgba(253, 186, 116, 0.55)', badgeBg: 'rgba(154, 52, 18, 0.3)', accentHex: '#fdba74' }
+  },
+  {
+    id: 'cozy-tokyo-sakura',
+    title: 'Tokyo Sakura Evening',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1557409518-691ebcd96038?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Yu Kato · Unsplash',
+    description: 'Quiet cherry blossom lanterns glowing gently across an evening river.',
+    palette: { primary: '#fbcfe8', secondary: '#db2777', glowColor: 'rgba(251, 207, 232, 0.55)', badgeBg: 'rgba(219, 39, 119, 0.25)', accentHex: '#fbcfe8' }
+  },
+  {
+    id: 'cozy-dark-academia',
+    title: 'Dark Academia Library',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1728506972831-193841eb2961?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Anastasia Meraki · Unsplash',
+    description: 'Amber-lit classic bookshelves and scholarly hush for long study sessions.',
+    palette: { primary: '#fcd34d', secondary: '#92400e', glowColor: 'rgba(252, 211, 77, 0.55)', badgeBg: 'rgba(146, 64, 14, 0.3)', accentHex: '#fcd34d' }
+  },
+  {
+    id: 'cozy-dreamy-clouds',
+    title: 'Dreamy Pastel Clouds',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1529697216570-f48ef8f6b2dd?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Davies Designs Studio · Unsplash',
+    description: 'Airy rose and lavender sky clouds for stress-free, gentle focus.',
+    palette: { primary: '#f5d0fe', secondary: '#818cf8', glowColor: 'rgba(245, 208, 254, 0.55)', badgeBg: 'rgba(129, 140, 248, 0.25)', accentHex: '#f5d0fe' }
+  },
+  {
+    id: 'cozy-night-countryside',
+    title: 'Nighttime Countryside',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1786049780273-52a957610d1e?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Loris Albanese · Unsplash',
+    description: 'Still midnight hills under tranquil starlight.',
+    palette: { primary: '#bae6fd', secondary: '#1e40af', glowColor: 'rgba(186, 230, 253, 0.5)', badgeBg: 'rgba(30, 64, 175, 0.3)', accentHex: '#bae6fd' }
+  },
+  {
+    id: 'cozy-rainy-paris',
+    title: 'Rainy Paris Twilight',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1697899245842-b75fee1ba17c?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Meizhi Lang · Unsplash',
+    description: 'Soft café lights reflecting on rain-slicked twilight streets.',
+    palette: { primary: '#fed7aa', secondary: '#475569', glowColor: 'rgba(254, 215, 170, 0.5)', badgeBg: 'rgba(71, 85, 105, 0.3)', accentHex: '#fed7aa' }
+  },
+  {
+    id: 'cozy-snowy-getaway',
+    title: 'Snowy Cabin Getaway',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1580212763260-cec90c2f3ff7?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Tania Malréchauffé · Unsplash',
+    description: 'Quiet winter pines wrapped in peaceful dusk snowfall.',
+    palette: { primary: '#e0f2fe', secondary: '#0284c7', glowColor: 'rgba(224, 242, 254, 0.55)', badgeBg: 'rgba(2, 132, 199, 0.25)', accentHex: '#e0f2fe' }
+  },
+  {
+    id: 'cozy-fall-forest',
+    title: 'Autumn Forest Mist',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1604342767712-f7448911dc51?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Daniel Seßler · Unsplash',
+    description: 'Golden amber leaves along a peaceful misty woodland trail.',
+    palette: { primary: '#fbbf24', secondary: '#9a3412', glowColor: 'rgba(251, 191, 36, 0.55)', badgeBg: 'rgba(154, 52, 18, 0.3)', accentHex: '#fbbf24' }
+  },
+  {
+    id: 'cozy-fireplace-study',
+    title: 'Cozy Fireplace Hearth',
+    category: 'cozy',
+    imageUrl: 'https://images.unsplash.com/photo-1543393470-b2c833b98dce?q=80&w=1920&auto=format&fit=crop',
+    artistCredit: 'Stéphane Juban · Unsplash',
+    description: 'Soft golden embers crackling beside a warm quiet reading chair.',
+    palette: { primary: '#fb923c', secondary: '#7c2d12', glowColor: 'rgba(251, 146, 60, 0.55)', badgeBg: 'rgba(124, 45, 18, 0.3)', accentHex: '#fb923c' }
   }
 ];
 

@@ -1,8 +1,12 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { get as idbGet } from 'idb-keyval';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { CountdownDisplay } from './components/CountdownDisplay';
+import { CountdownDisplay, getVerticalAlignmentClass } from './components/CountdownDisplay';
+import { PomodoroDisplay } from './components/PomodoroDisplay';
 import { HeaderDock } from './components/HeaderDock';
+import { MobileBottomDock } from './components/MobileBottomDock';
+import { AmbientMixerPopover } from './components/AmbientMixerPopover';
+import { QuickBrainDumpModal } from './components/QuickBrainDumpModal';
 import { BackgroundModal } from './components/BackgroundModal';
 import { InterestModal } from './components/InterestModal';
 import { CountdownModal } from './components/CountdownModal';
@@ -16,35 +20,115 @@ import { BackgroundVideoControls } from './components/BackgroundVideoControls';
 import { NotesDrawer } from './components/NotesDrawer';
 import { VisualJournalDrawer } from './components/VisualJournalDrawer';
 import { CollectionsVaultModal } from './components/CollectionsVaultModal';
-import { CURATED_BACKGROUNDS, getDailyBackground, type BackgroundItem } from './data/curatedBackgrounds';
+import { CURATED_BACKGROUNDS, getDailyBackground, type BackgroundItem, type UserInterest } from './data/curatedBackgrounds';
 import { CLOCK_PRESETS, getAdaptedTheme, type ClockStylePreset } from './utils/themeAdapter';
 import { soundEngine, type SoundEffectType, type MusicTrack, BUILTIN_MUSIC_TRACKS } from './audio/soundEngine';
 import {
   DEFAULT_COUNTDOWN_EVENTS,
   type CountdownEvent,
   DEFAULT_CLOCK_CUSTOM_SETTINGS,
+  DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS,
   type ClockCustomSettings,
+  type AppMode,
+  type PomodoroSettings,
+  type AmbientMixState,
+  DEFAULT_POMODORO_SETTINGS,
+  DEFAULT_AMBIENT_MIX,
+  DEFAULT_STUDY_STATS,
 } from './utils/countdown';
+import { usePomodoro, type CompletedFocusSessionInfo } from './hooks/usePomodoro';
 import { Eye, Minimize2, Check } from 'lucide-react';
 import { extractYouTubeId, sendYouTubeCommand, sendYouTubeListening, buildYouTubeEmbedUrl } from './utils/mediaUrlParser';
 
+function resolveCuratedBg(bgId?: string, interests?: UserInterest[], fallbackCozy = false): BackgroundItem {
+  if (bgId) {
+    const found = CURATED_BACKGROUNDS.find(b => b.id === bgId);
+    if (found) return found;
+  }
+  if (fallbackCozy) {
+    return (
+      CURATED_BACKGROUNDS.find(b => b.id === 'cozy-seoul-sunrise') ||
+      CURATED_BACKGROUNDS.find(b => b.id.startsWith('cozy-')) ||
+      CURATED_BACKGROUNDS[0]
+    );
+  }
+  return getDailyBackground(interests || ['doom', 'marvel'], 0);
+}
+
+function resolveTrackById(
+  trackId?: string,
+  customTracks?: MusicTrack[],
+  youTubeId?: string,
+  fallbackTrackId?: string
+): MusicTrack {
+  if (trackId) {
+    const builtin = BUILTIN_MUSIC_TRACKS.find(t => t.id === trackId);
+    if (builtin) return builtin;
+    const savedCustom = customTracks?.find(t => t.id === trackId);
+    if (savedCustom) return savedCustom;
+  }
+  if (trackId && youTubeId) {
+    const ytId = youTubeId === '5qap5aO4i9A' ? 'jfKfPfyJRdk' : youTubeId;
+    return {
+      id: trackId,
+      title: 'Custom YouTube Soundtrack',
+      artist: 'YouTube Stream',
+      url: `https://www.youtube.com/watch?v=${ytId}`,
+      isCustom: true,
+      isVideo: true,
+      isYouTube: true,
+      youTubeId: ytId,
+    };
+  }
+  if (fallbackTrackId) {
+    const fallback = BUILTIN_MUSIC_TRACKS.find(t => t.id === fallbackTrackId);
+    if (fallback) return fallback;
+  }
+  return BUILTIN_MUSIC_TRACKS[0];
+}
+
+function hydrateTrackWithBlob(
+  track: MusicTrack,
+  onResolved: (hydrated: MusicTrack) => void
+) {
+  if (
+    track.isCustom &&
+    !track.isYouTube &&
+    !track.isSpotify &&
+    !track.url.startsWith('synthetic:') &&
+    (!track.url || track.url.startsWith('blob:'))
+  ) {
+    void idbGet(`media_blob_${track.id}`)
+      .then(blob => {
+        if (blob instanceof Blob) {
+          onResolved({ ...track, url: URL.createObjectURL(blob) });
+        } else {
+          onResolved(track);
+        }
+      })
+      .catch(() => onResolved(track));
+  } else {
+    onResolved(track);
+  }
+}
+
 function AppContent() {
-  const { currentUser, updatePreferences } = useAuth();
+  const {
+    currentUser,
+    updatePreferences,
+    addJournalEntry,
+    updateCountdownNotes,
+    recordStudySession,
+  } = useAuth();
 
   // Preferences from currentUser
   const preferences = currentUser?.preferences;
 
-  // Background State
-  const initialDaily = getDailyBackground(preferences?.interests || ['doom', 'marvel'], 0);
-  const [activeBackground, setActiveBackground] = useState<BackgroundItem>(() => {
-    if (preferences?.activeBackgroundId) {
-      const found = CURATED_BACKGROUNDS.find(b => b.id === preferences.activeBackgroundId);
-      if (found) return found;
-    }
-    return initialDaily;
-  });
-  const [activeCustomUrl, setActiveCustomUrl] = useState<string | undefined>(preferences?.activeCustomImageUrl);
-  const [hasVideoError, setHasVideoError] = useState(false);
+  // Mode: Countdown vs Cozy Focus (Pomodoro) — each maintains separate wallpaper, soundtrack & clock theme
+  const [appMode, setAppMode] = useState<AppMode>(preferences?.appMode ?? 'countdown');
+  const appModeRef = useRef<AppMode>(appMode);
+  appModeRef.current = appMode;
+  const isPomodoroMode = appMode === 'pomodoro';
 
   // Global feedback toast (debounced cleanly on rapid switches like pressing T)
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -58,26 +142,88 @@ function AppContent() {
     }, 2600);
   }, []);
 
-  // Independent Dual Audio Channels
-  // Channel 1: Clock Ticking Sound
-  const [clockVolume, setClockVolume] = useState<number>(preferences?.volume ?? 0.6);
-  const [isClockMuted, setIsClockMuted] = useState<boolean>(preferences?.isMuted ?? false);
-  const [soundType, setSoundType] = useState<SoundEffectType>(preferences?.soundType ?? 'doomsday');
+  // Separate Background State (Countdown vs Pomodoro)
+  const [countdownBg, setCountdownBg] = useState<BackgroundItem>(() =>
+    resolveCuratedBg(preferences?.activeBackgroundId, preferences?.interests, false)
+  );
+  const [countdownCustomUrl, setCountdownCustomUrl] = useState<string | undefined>(
+    preferences?.activeCustomImageUrl
+  );
+  const [pomodoroBg, setPomodoroBg] = useState<BackgroundItem>(() =>
+    resolveCuratedBg(preferences?.pomodoroBackgroundId, preferences?.interests, true)
+  );
+  const [pomodoroCustomUrl, setPomodoroCustomUrl] = useState<string | undefined>(
+    preferences?.pomodoroCustomImageUrl
+  );
+  const activeBackground = isPomodoroMode ? pomodoroBg : countdownBg;
+  const activeCustomUrl = isPomodoroMode ? pomodoroCustomUrl : countdownCustomUrl;
+  const [hasVideoError, setHasVideoError] = useState(false);
 
-  // Channel 2: Background Music Sound
-  const [musicVolume, setMusicVolume] = useState<number>(preferences?.musicVolume ?? 0.5);
-  const [isMusicMuted, setIsMusicMuted] = useState<boolean>(preferences?.isMusicMuted ?? false);
-  const [ambientDrone, setAmbientDrone] = useState<boolean>(preferences?.ambientDrone ?? false);
-  const [currentTrack, setCurrentTrack] = useState<MusicTrack>(() => {
-    if (preferences?.currentMusicTrackId) {
-      const found = BUILTIN_MUSIC_TRACKS.find(t => t.id === preferences.currentMusicTrackId);
-      if (found) return found;
-      const savedCustom = preferences?.customMusicTracks?.find(t => t.id === preferences.currentMusicTrackId);
-      if (savedCustom) return savedCustom;
+  // Separate Channel 1: Clock Ticking Sound (Countdown vs Pomodoro)
+  const [countdownClockVolume, setCountdownClockVolume] = useState<number>(preferences?.volume ?? 0.6);
+  const [countdownIsClockMuted, setCountdownIsClockMuted] = useState<boolean>(preferences?.isMuted ?? false);
+  const [countdownSoundType, setCountdownSoundType] = useState<SoundEffectType>(preferences?.soundType ?? 'doomsday');
+
+  const [pomodoroClockVolume, setPomodoroClockVolume] = useState<number>(preferences?.pomodoroClockVolume ?? 0.45);
+  const [pomodoroIsClockMuted, setPomodoroIsClockMuted] = useState<boolean>(preferences?.pomodoroClockMuted ?? true);
+  const [pomodoroSoundType, setPomodoroSoundType] = useState<SoundEffectType>(preferences?.pomodoroSoundType ?? 'wooden_tap');
+
+  const clockVolume = isPomodoroMode ? pomodoroClockVolume : countdownClockVolume;
+  const isClockMuted = isPomodoroMode ? pomodoroIsClockMuted : countdownIsClockMuted;
+  const soundType = isPomodoroMode ? pomodoroSoundType : countdownSoundType;
+
+  // Separate Channel 2: Background Music / Spotify / YouTube Soundtrack (Countdown vs Pomodoro)
+  const [countdownMusicVolume, setCountdownMusicVolume] = useState<number>(preferences?.musicVolume ?? 0.5);
+  const [countdownIsMusicMuted, setCountdownIsMusicMuted] = useState<boolean>(preferences?.isMusicMuted ?? false);
+  const [countdownAmbientDrone, setCountdownAmbientDrone] = useState<boolean>(preferences?.ambientDrone ?? false);
+  const [countdownTrack, setCountdownTrack] = useState<MusicTrack>(() =>
+    resolveTrackById(
+      preferences?.currentMusicTrackId,
+      preferences?.customMusicTracks,
+      preferences?.currentMusicYouTubeId
+    )
+  );
+  const [countdownIsMusicPlaying, setCountdownIsMusicPlaying] = useState<boolean>(
+    preferences?.isMusicPlaying ?? false
+  );
+
+  const [pomodoroMusicVolume, setPomodoroMusicVolume] = useState<number>(preferences?.pomodoroMusicVolume ?? 0.55);
+  const [pomodoroIsMusicMuted, setPomodoroIsMusicMuted] = useState<boolean>(preferences?.pomodoroIsMusicMuted ?? false);
+  const [pomodoroAmbientDrone, setPomodoroAmbientDrone] = useState<boolean>(preferences?.pomodoroAmbientDrone ?? false);
+  const [pomodoroTrack, setPomodoroTrack] = useState<MusicTrack>(() =>
+    resolveTrackById(
+      preferences?.pomodoroMusicTrackId,
+      preferences?.customMusicTracks,
+      preferences?.pomodoroMusicYouTubeId,
+      'spotify-flocus-lofi'
+    )
+  );
+  const [pomodoroIsMusicPlaying, setPomodoroIsMusicPlaying] = useState<boolean>(
+    preferences?.pomodoroIsMusicPlaying ?? false
+  );
+
+  const musicVolume = isPomodoroMode ? pomodoroMusicVolume : countdownMusicVolume;
+  const isMusicMuted = isPomodoroMode ? pomodoroIsMusicMuted : countdownIsMusicMuted;
+  const ambientDrone = isPomodoroMode ? pomodoroAmbientDrone : countdownAmbientDrone;
+  const currentTrack = isPomodoroMode ? pomodoroTrack : countdownTrack;
+  const isMusicPlaying = isPomodoroMode ? pomodoroIsMusicPlaying : countdownIsMusicPlaying;
+
+  const setActiveTrack: React.Dispatch<React.SetStateAction<MusicTrack>> = useCallback((action) => {
+    if (appModeRef.current === 'pomodoro') {
+      setPomodoroTrack(action);
+    } else {
+      setCountdownTrack(action);
     }
-    return BUILTIN_MUSIC_TRACKS[0];
-  });
-  const [isMusicPlaying, setIsMusicPlaying] = useState<boolean>(preferences?.isMusicPlaying ?? false);
+  }, []);
+
+  const setActiveMusicPlaying: React.Dispatch<React.SetStateAction<boolean>> = useCallback((action) => {
+    if (appModeRef.current === 'pomodoro') {
+      setPomodoroIsMusicPlaying(action);
+    } else {
+      setCountdownIsMusicPlaying(action);
+    }
+  }, []);
+
   const [hasInteractedAudio, setHasInteractedAudio] = useState(false);
 
   const isMusicPlayingRef = useRef(isMusicPlaying);
@@ -129,113 +275,87 @@ function AppContent() {
     });
   }, [currentTrack.id, resolvedYouTubeMusicId]);
 
-  // Background Video Controls & State
-  const [bgVideoVolume, setBgVideoVolume] = useState<number>(preferences?.bgVideoVolume ?? 0.7);
-  const [isBgVideoMuted, setIsBgVideoMuted] = useState<boolean>(preferences?.bgVideoMuted ?? true);
-  const [isBgVideoPlaying, setIsBgVideoPlaying] = useState<boolean>(preferences?.bgVideoPlaying ?? true);
-  const [bgVideoSpeed, setBgVideoSpeed] = useState<number>(preferences?.bgVideoSpeed ?? 1.0);
+  // Separate Background Video Controls & State (Countdown vs Pomodoro)
+  const [countdownBgVideoVolume, setCountdownBgVideoVolume] = useState<number>(preferences?.bgVideoVolume ?? 0.7);
+  const [countdownIsBgVideoMuted, setCountdownIsBgVideoMuted] = useState<boolean>(preferences?.bgVideoMuted ?? true);
+  const [countdownIsBgVideoPlaying, setCountdownIsBgVideoPlaying] = useState<boolean>(preferences?.bgVideoPlaying ?? true);
+  const [countdownBgVideoSpeed, setCountdownBgVideoSpeed] = useState<number>(preferences?.bgVideoSpeed ?? 1.0);
+
+  const [pomodoroBgVideoVolume, setPomodoroBgVideoVolume] = useState<number>(preferences?.pomodoroBgVideoVolume ?? 0.7);
+  const [pomodoroIsBgVideoMuted, setPomodoroIsBgVideoMuted] = useState<boolean>(preferences?.pomodoroBgVideoMuted ?? true);
+  const [pomodoroIsBgVideoPlaying, setPomodoroIsBgVideoPlaying] = useState<boolean>(preferences?.pomodoroBgVideoPlaying ?? true);
+  const [pomodoroBgVideoSpeed, setPomodoroBgVideoSpeed] = useState<number>(preferences?.pomodoroBgVideoSpeed ?? 1.0);
+
+  const bgVideoVolume = isPomodoroMode ? pomodoroBgVideoVolume : countdownBgVideoVolume;
+  const isBgVideoMuted = isPomodoroMode ? pomodoroIsBgVideoMuted : countdownIsBgVideoMuted;
+  const isBgVideoPlaying = isPomodoroMode ? pomodoroIsBgVideoPlaying : countdownIsBgVideoPlaying;
+  const bgVideoSpeed = isPomodoroMode ? pomodoroBgVideoSpeed : countdownBgVideoSpeed;
+
   const bgVideoRef = useRef<HTMLVideoElement>(null);
   const bgYouTubeIframeRef = useRef<HTMLIFrameElement>(null);
   const musicYouTubeIframeRef = useRef<HTMLIFrameElement>(null);
 
-  // Clock Style & Display Settings
+  // Separate Clock Style & Display Settings (Countdown vs Pomodoro)
   const [clockPreset, setClockPreset] = useState<ClockStylePreset>(preferences?.clockPreset ?? 'liquid_glass');
   const [includeYears, setIncludeYears] = useState<boolean>(preferences?.includeYears ?? true);
   const [customSettings, setCustomSettings] = useState<ClockCustomSettings>(
     preferences?.clockCustomSettings || DEFAULT_CLOCK_CUSTOM_SETTINGS
   );
 
-  // Synchronize clock preset theme when preferences update from cloud / login
+  const [pomodoroClockPreset, setPomodoroClockPreset] = useState<ClockStylePreset>(
+    preferences?.pomodoroClockPreset ?? 'seoul_sunrise'
+  );
+  const [pomodoroClockCustomSettings, setPomodoroCustomSettings] = useState<ClockCustomSettings>(
+    preferences?.pomodoroClockCustomSettings || DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS
+  );
+
+  const activeClockPreset = isPomodoroMode ? pomodoroClockPreset : clockPreset;
+  const activeCustomSettings = isPomodoroMode ? pomodoroClockCustomSettings : customSettings;
+
+  // Synchronize clock presets & custom settings when preferences update from cloud / login
   useEffect(() => {
-    if (preferences?.clockPreset) {
-      setClockPreset(preferences.clockPreset);
-    }
+    if (preferences?.clockPreset) setClockPreset(preferences.clockPreset);
   }, [preferences?.clockPreset]);
 
-  // Synchronize includeYears when preferences update
+  useEffect(() => {
+    if (preferences?.pomodoroClockPreset) setPomodoroClockPreset(preferences.pomodoroClockPreset);
+  }, [preferences?.pomodoroClockPreset]);
+
   useEffect(() => {
     if (typeof preferences?.includeYears === 'boolean') {
       setIncludeYears(preferences.includeYears);
     }
   }, [preferences?.includeYears]);
 
-  // Sync customSettings if preferences update
   useEffect(() => {
-    if (preferences?.clockCustomSettings) {
-      setCustomSettings(preferences.clockCustomSettings);
-    }
+    if (preferences?.clockCustomSettings) setCustomSettings(preferences.clockCustomSettings);
   }, [preferences?.clockCustomSettings]);
 
-  // Synchronize audio and video preferences when user profile loads from cloud
   useEffect(() => {
-    if (preferences?.volume !== undefined) {
-      setClockVolume(preferences.volume);
-      soundEngine.setClockVolume(preferences.volume);
-    }
-    if (preferences?.isMuted !== undefined) {
-      setIsClockMuted(preferences.isMuted);
-      soundEngine.setClockMuted(preferences.isMuted);
-    }
-    if (preferences?.soundType) {
-      setSoundType(preferences.soundType);
-      soundEngine.setSoundType(preferences.soundType);
-    }
-    if (preferences?.ambientDrone !== undefined) {
-      setAmbientDrone(preferences.ambientDrone);
-      soundEngine.toggleDrone(preferences.ambientDrone);
-    }
-    if (preferences?.musicVolume !== undefined) {
-      setMusicVolume(preferences.musicVolume);
-      soundEngine.setMusicVolume(preferences.musicVolume);
-    }
-    if (preferences?.isMusicMuted !== undefined) {
-      setIsMusicMuted(preferences.isMusicMuted);
-      soundEngine.setMusicMuted(preferences.isMusicMuted);
-    }
-    if (preferences?.isMusicPlaying !== undefined) {
-      setIsMusicPlaying(preferences.isMusicPlaying);
-    }
+    if (preferences?.pomodoroClockCustomSettings) setPomodoroCustomSettings(preferences.pomodoroClockCustomSettings);
+  }, [preferences?.pomodoroClockCustomSettings]);
+
+  // Synchronize Countdown audio & video preferences when user profile loads from cloud
+  useEffect(() => {
+    if (preferences?.volume !== undefined) setCountdownClockVolume(preferences.volume);
+    if (preferences?.isMuted !== undefined) setCountdownIsClockMuted(preferences.isMuted);
+    if (preferences?.soundType) setCountdownSoundType(preferences.soundType);
+    if (preferences?.ambientDrone !== undefined) setCountdownAmbientDrone(preferences.ambientDrone);
+    if (preferences?.musicVolume !== undefined) setCountdownMusicVolume(preferences.musicVolume);
+    if (preferences?.isMusicMuted !== undefined) setCountdownIsMusicMuted(preferences.isMusicMuted);
+    if (preferences?.isMusicPlaying !== undefined) setCountdownIsMusicPlaying(preferences.isMusicPlaying);
     if (preferences?.currentMusicTrackId) {
-      const found = BUILTIN_MUSIC_TRACKS.find(t => t.id === preferences.currentMusicTrackId);
-      if (found) {
-        setCurrentTrack(found);
-      } else {
-        const savedCustom = preferences?.customMusicTracks?.find(
-          t => t.id === preferences.currentMusicTrackId
-        );
-        if (savedCustom) {
-          if (!savedCustom.isYouTube && !savedCustom.url.startsWith('synthetic:') && (!savedCustom.url || savedCustom.url.startsWith('blob:'))) {
-            void idbGet(`media_blob_${savedCustom.id}`).then(blob => {
-              if (blob instanceof Blob) {
-                setCurrentTrack({ ...savedCustom, url: URL.createObjectURL(blob) });
-              } else {
-                setCurrentTrack(savedCustom);
-              }
-            }).catch(() => setCurrentTrack(savedCustom));
-          } else {
-            setCurrentTrack(savedCustom);
-          }
-        } else if (preferences.currentMusicYouTubeId) {
-          const ytId = preferences.currentMusicYouTubeId === '5qap5aO4i9A'
-            ? 'jfKfPfyJRdk'
-            : preferences.currentMusicYouTubeId;
-          setCurrentTrack({
-            id: preferences.currentMusicTrackId,
-            title: 'Custom YouTube Soundtrack',
-            artist: 'YouTube Stream',
-            url: `https://www.youtube.com/watch?v=${ytId}`,
-            isCustom: true,
-            isVideo: true,
-            isYouTube: true,
-            youTubeId: ytId,
-          });
-        }
-      }
+      const resolved = resolveTrackById(
+        preferences.currentMusicTrackId,
+        preferences.customMusicTracks,
+        preferences.currentMusicYouTubeId
+      );
+      hydrateTrackWithBlob(resolved, setCountdownTrack);
     }
-    if (preferences?.bgVideoVolume !== undefined) setBgVideoVolume(preferences.bgVideoVolume);
-    if (preferences?.bgVideoMuted !== undefined) setIsBgVideoMuted(preferences.bgVideoMuted);
-    if (preferences?.bgVideoPlaying !== undefined) setIsBgVideoPlaying(preferences.bgVideoPlaying);
-    if (preferences?.bgVideoSpeed !== undefined) setBgVideoSpeed(preferences.bgVideoSpeed);
+    if (preferences?.bgVideoVolume !== undefined) setCountdownBgVideoVolume(preferences.bgVideoVolume);
+    if (preferences?.bgVideoMuted !== undefined) setCountdownIsBgVideoMuted(preferences.bgVideoMuted);
+    if (preferences?.bgVideoPlaying !== undefined) setCountdownIsBgVideoPlaying(preferences.bgVideoPlaying);
+    if (preferences?.bgVideoSpeed !== undefined) setCountdownBgVideoSpeed(preferences.bgVideoSpeed);
   }, [
     preferences?.volume,
     preferences?.isMuted,
@@ -253,10 +373,59 @@ function AppContent() {
     preferences?.bgVideoSpeed,
   ]);
 
-  // Synchronize SoundEngine playback state with React music state (handles initial mount & persisted sessions)
+  // Synchronize Pomodoro audio & video preferences when user profile loads from cloud
+  useEffect(() => {
+    if (preferences?.pomodoroClockVolume !== undefined) setPomodoroClockVolume(preferences.pomodoroClockVolume);
+    if (preferences?.pomodoroClockMuted !== undefined) setPomodoroIsClockMuted(preferences.pomodoroClockMuted);
+    if (preferences?.pomodoroSoundType) setPomodoroSoundType(preferences.pomodoroSoundType);
+    if (preferences?.pomodoroAmbientDrone !== undefined) setPomodoroAmbientDrone(preferences.pomodoroAmbientDrone);
+    if (preferences?.pomodoroMusicVolume !== undefined) setPomodoroMusicVolume(preferences.pomodoroMusicVolume);
+    if (preferences?.pomodoroIsMusicMuted !== undefined) setPomodoroIsMusicMuted(preferences.pomodoroIsMusicMuted);
+    if (preferences?.pomodoroIsMusicPlaying !== undefined) setPomodoroIsMusicPlaying(preferences.pomodoroIsMusicPlaying);
+    if (preferences?.pomodoroMusicTrackId) {
+      const resolved = resolveTrackById(
+        preferences.pomodoroMusicTrackId,
+        preferences.customMusicTracks,
+        preferences.pomodoroMusicYouTubeId,
+        'spotify-flocus-lofi'
+      );
+      hydrateTrackWithBlob(resolved, setPomodoroTrack);
+    }
+    if (preferences?.pomodoroBgVideoVolume !== undefined) setPomodoroBgVideoVolume(preferences.pomodoroBgVideoVolume);
+    if (preferences?.pomodoroBgVideoMuted !== undefined) setPomodoroIsBgVideoMuted(preferences.pomodoroBgVideoMuted);
+    if (preferences?.pomodoroBgVideoPlaying !== undefined) setPomodoroIsBgVideoPlaying(preferences.pomodoroBgVideoPlaying);
+    if (preferences?.pomodoroBgVideoSpeed !== undefined) setPomodoroBgVideoSpeed(preferences.pomodoroBgVideoSpeed);
+  }, [
+    preferences?.pomodoroClockVolume,
+    preferences?.pomodoroClockMuted,
+    preferences?.pomodoroSoundType,
+    preferences?.pomodoroAmbientDrone,
+    preferences?.pomodoroMusicVolume,
+    preferences?.pomodoroIsMusicMuted,
+    preferences?.pomodoroIsMusicPlaying,
+    preferences?.pomodoroMusicTrackId,
+    preferences?.pomodoroMusicYouTubeId,
+    preferences?.customMusicTracks,
+    preferences?.pomodoroBgVideoVolume,
+    preferences?.pomodoroBgVideoMuted,
+    preferences?.pomodoroBgVideoPlaying,
+    preferences?.pomodoroBgVideoSpeed,
+  ]);
+
+  // Keep soundEngine channels synchronized with whichever mode is active
+  useEffect(() => {
+    soundEngine.setSoundType(soundType);
+    soundEngine.setClockVolume(clockVolume);
+    soundEngine.setClockMuted(isClockMuted);
+    soundEngine.setMusicVolume(musicVolume);
+    soundEngine.setMusicMuted(isMusicMuted);
+    soundEngine.toggleDrone(ambientDrone);
+  }, [soundType, clockVolume, isClockMuted, musicVolume, isMusicMuted, ambientDrone]);
+
+  // Synchronize SoundEngine playback state with active mode's music state
   useEffect(() => {
     if (isMusicPlaying) {
-      if (!currentTrack.isYouTube) {
+      if (!currentTrack.isYouTube && !currentTrack.isSpotify) {
         const active = soundEngine.getCurrentTrack();
         const needsStart =
           !soundEngine.isMusicActive() ||
@@ -266,8 +435,8 @@ function AppContent() {
           soundEngine.playTrack(currentTrack);
         }
       } else {
-        // Ensure any previously running synthetic/HTML audio stops cleanly when YouTube takes over
-        if (soundEngine.isMusicActive() && !soundEngine.getCurrentTrack().isYouTube) {
+        // Ensure previously running synthetic/HTML audio stops cleanly when YouTube or Spotify embed is active
+        if (soundEngine.isMusicActive()) {
           soundEngine.pauseMusic();
         }
       }
@@ -284,7 +453,7 @@ function AppContent() {
     syncMusicYouTubePlayer(musicYouTubeIframeRef.current);
   }, [isMusicPlaying, isMusicMuted, musicVolume, currentTrack.isYouTube, resolvedYouTubeMusicId, syncMusicYouTubePlayer]);
 
-  // Synchronize video element properties directly
+  // Synchronize background HTML5 video element properties directly
   useEffect(() => {
     if (bgVideoRef.current) {
       bgVideoRef.current.volume = isBgVideoMuted ? 0 : bgVideoVolume;
@@ -296,17 +465,129 @@ function AppContent() {
         bgVideoRef.current.pause();
       }
     }
-  }, [bgVideoVolume, isBgVideoMuted, isBgVideoPlaying, bgVideoSpeed]);
+  }, [bgVideoVolume, isBgVideoMuted, isBgVideoPlaying, bgVideoSpeed, isPomodoroMode]);
 
-  const handleUpdateCustomSettings = (newSettings: ClockCustomSettings) => {
-    setCustomSettings(newSettings);
-    updatePreferences({ clockCustomSettings: newSettings });
-  };
+  const handleUpdateCustomSettings = useCallback(
+    (newSettings: ClockCustomSettings) => {
+      if (appModeRef.current === 'pomodoro') {
+        setPomodoroCustomSettings(newSettings);
+        updatePreferences({ pomodoroClockCustomSettings: newSettings });
+      } else {
+        setCustomSettings(newSettings);
+        updatePreferences({ clockCustomSettings: newSettings });
+      }
+    },
+    [updatePreferences]
+  );
 
   // Active Countdown Event
   const countdowns = preferences?.customCountdowns || DEFAULT_COUNTDOWN_EVENTS;
   const activeEventId = preferences?.activeCountdownId || 'doomsday';
   const activeCountdown: CountdownEvent = countdowns.find(c => c.id === activeEventId) || countdowns[0] || DEFAULT_COUNTDOWN_EVENTS[0];
+
+  // Cozy Pomodoro Settings, Ambient Mixer & Study Stats
+  const [pomodoroSettings, setPomodoroSettings] = useState<PomodoroSettings>(() => ({
+    ...DEFAULT_POMODORO_SETTINGS,
+    ...(preferences?.pomodoroSettings || {}),
+  }));
+  const pomodoroSettingsRef = useRef<PomodoroSettings>(pomodoroSettings);
+  pomodoroSettingsRef.current = pomodoroSettings;
+  const [ambientMix, setAmbientMix] = useState<AmbientMixState>(() => ({
+    ...DEFAULT_AMBIENT_MIX,
+    ...(preferences?.ambientMix || {}),
+  }));
+  const studyStats = preferences?.studyStats || DEFAULT_STUDY_STATS;
+  const autoAppliedAmbientRef = useRef(false);
+
+  useEffect(() => {
+    if (preferences?.appMode) {
+      setAppMode(preferences.appMode);
+    }
+  }, [preferences?.appMode]);
+
+  useEffect(() => {
+    if (preferences?.pomodoroSettings) {
+      setPomodoroSettings({
+        ...DEFAULT_POMODORO_SETTINGS,
+        ...preferences.pomodoroSettings,
+      });
+    }
+  }, [preferences?.pomodoroSettings]);
+
+  useEffect(() => {
+    if (preferences?.ambientMix) {
+      const nextMix = { ...DEFAULT_AMBIENT_MIX, ...preferences.ambientMix };
+      setAmbientMix(nextMix);
+      soundEngine.setAmbientMix(nextMix);
+    }
+  }, [preferences?.ambientMix]);
+
+  const handleUpdatePomodoroSettings = useCallback(
+    (partial: Partial<PomodoroSettings>) => {
+      const next = { ...pomodoroSettingsRef.current, ...partial };
+      pomodoroSettingsRef.current = next;
+      setPomodoroSettings(next);
+      updatePreferences({ pomodoroSettings: next });
+    },
+    [updatePreferences]
+  );
+
+  const handleChangeAmbientMix = useCallback(
+    (nextMix: AmbientMixState) => {
+      autoAppliedAmbientRef.current = false;
+      setAmbientMix(nextMix);
+      soundEngine.setAmbientMix(nextMix);
+      updatePreferences({ ambientMix: nextMix });
+    },
+    [updatePreferences]
+  );
+
+  const hasActiveAmbient = useMemo(
+    () => Object.values(ambientMix).some(v => v > 0.01),
+    [ambientMix]
+  );
+
+  const handleChangeAppMode = useCallback(
+    (nextMode: AppMode) => {
+      if (nextMode === appMode) return;
+      setAppMode(nextMode);
+      setHasVideoError(false);
+      updatePreferences({ appMode: nextMode });
+
+      if (nextMode === 'pomodoro') {
+        if (pomodoroSettings.cozyAutoShift) {
+          const currentlyActive = Object.values(ambientMix).some(v => v > 0.01);
+          if (!currentlyActive && pomodoroSettings.studyAmbientMix) {
+            const studyHasAudio = Object.values(pomodoroSettings.studyAmbientMix).some(v => v > 0.01);
+            if (studyHasAudio) {
+              autoAppliedAmbientRef.current = true;
+              setAmbientMix(pomodoroSettings.studyAmbientMix);
+              soundEngine.setAmbientMix(pomodoroSettings.studyAmbientMix);
+              updatePreferences({ ambientMix: pomodoroSettings.studyAmbientMix });
+            }
+          }
+        }
+        showToast('☕ Cozy Focus mode · Separate ambiance & clock');
+      } else {
+        if (autoAppliedAmbientRef.current) {
+          autoAppliedAmbientRef.current = false;
+          setAmbientMix(DEFAULT_AMBIENT_MIX);
+          soundEngine.setAmbientMix(DEFAULT_AMBIENT_MIX);
+          updatePreferences({ ambientMix: DEFAULT_AMBIENT_MIX });
+        }
+        showToast('⏳ Countdown mode');
+      }
+    },
+    [appMode, ambientMix, pomodoroSettings.cozyAutoShift, pomodoroSettings.studyAmbientMix, showToast, updatePreferences]
+  );
+
+  const pomodoro = usePomodoro({
+    appMode,
+    settings: pomodoroSettings,
+    onUpdateSettings: handleUpdatePomodoroSettings,
+    onRecordStudySession: recordStudySession,
+    onPhaseToast: showToast,
+  });
 
   // Modals & UI States
   const [isBackgroundModalOpen, setIsBackgroundModalOpen] = useState(false);
@@ -315,6 +596,10 @@ function AppContent() {
   const [isVisualJournalOpen, setIsVisualJournalOpen] = useState(false);
   const [isInterestModalOpen, setIsInterestModalOpen] = useState(false);
   const [isCountdownModalOpen, setIsCountdownModalOpen] = useState(false);
+  const [isAmbientMixerOpen, setIsAmbientMixerOpen] = useState(false);
+  const [isBrainDumpOpen, setIsBrainDumpOpen] = useState(false);
+  const [isHeaderMoreOpen, setIsHeaderMoreOpen] = useState(false);
+  const [isPomodoroPopoverOpen, setIsPomodoroPopoverOpen] = useState(false);
 
   const handleOpenBackgrounds = (tab: 'daily' | 'curated' | 'custom' | 'web' = 'curated') => {
     setBackgroundModalTab(tab);
@@ -345,7 +630,11 @@ function AppContent() {
     isNotesDrawerOpen ||
     isSettingsOpen ||
     isSoundStudioOpen ||
-    isAuthOpen;
+    isAuthOpen ||
+    isAmbientMixerOpen ||
+    isBrainDumpOpen ||
+    isHeaderMoreOpen ||
+    isPomodoroPopoverOpen;
 
   const closeAllPanels = useCallback(() => {
     setIsBackgroundModalOpen(false);
@@ -358,6 +647,10 @@ function AppContent() {
     setIsSettingsOpen(false);
     setIsSoundStudioOpen(false);
     setIsAuthOpen(false);
+    setIsAmbientMixerOpen(false);
+    setIsBrainDumpOpen(false);
+    setIsHeaderMoreOpen(false);
+    setIsPomodoroPopoverOpen(false);
   }, []);
 
   // Track reduced-motion media preference
@@ -368,33 +661,46 @@ function AppContent() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Theme selection helper (updates preset + clears conflicting per-preset overrides cleanly)
+  // Theme selection helper (updates preset + clears conflicting per-preset overrides cleanly per mode)
   const applyThemePreset = useCallback(
     (preset: ClockStylePreset, clearOverrides = true, silent = false) => {
-      setClockPreset(preset);
-      let nextCustom = customSettings;
+      const isPomo = appModeRef.current === 'pomodoro';
+      const baseCustom = isPomo ? pomodoroClockCustomSettings : customSettings;
+      let nextCustom = baseCustom;
       if (clearOverrides) {
         nextCustom = {
-          ...customSettings,
+          ...baseCustom,
           primaryColor: '',
+          digitColor: '',
+          useGradientDigits: false,
           titleColor: '',
           fontFamily: '',
           titleFontFamily: '',
           shadowStyle: undefined,
         };
-        setCustomSettings(nextCustom);
       }
-      updatePreferences({
-        clockPreset: preset,
-        ...(clearOverrides ? { clockCustomSettings: nextCustom } : {}),
-      });
+      if (isPomo) {
+        setPomodoroClockPreset(preset);
+        if (clearOverrides) setPomodoroCustomSettings(nextCustom);
+        updatePreferences({
+          pomodoroClockPreset: preset,
+          ...(clearOverrides ? { pomodoroClockCustomSettings: nextCustom } : {}),
+        });
+      } else {
+        setClockPreset(preset);
+        if (clearOverrides) setCustomSettings(nextCustom);
+        updatePreferences({
+          clockPreset: preset,
+          ...(clearOverrides ? { clockCustomSettings: nextCustom } : {}),
+        });
+      }
       if (!silent) {
         soundEngine.playSelect();
         const info = CLOCK_PRESETS[preset];
-        showToast(`${info?.icon || '🎨'} Theme: ${info?.label || preset}`);
+        showToast(`${info?.icon || '🎨'} ${isPomo ? 'Pomodoro ' : ''}Theme: ${info?.label || preset}`);
       }
     },
-    [customSettings, showToast, updatePreferences]
+    [customSettings, pomodoroClockCustomSettings, showToast, updatePreferences]
   );
 
   // Auto-hiding Zen HUD controller (~3 seconds of pointer inactivity)
@@ -466,53 +772,48 @@ function AppContent() {
     [isHudLockedHidden, isAnyPanelOpen, scheduleHudFade]
   );
 
-  // Synchronize audio engine channels on mount
+  // Initialize ambient mixer levels on mount
   useEffect(() => {
-    soundEngine.setSoundType(soundType);
-    soundEngine.setClockVolume(clockVolume);
-    soundEngine.setClockMuted(isClockMuted);
-    soundEngine.setMusicVolume(musicVolume);
-    soundEngine.setMusicMuted(isMusicMuted);
-    if (ambientDrone) {
-      soundEngine.toggleDrone(true);
-    }
+    soundEngine.setAmbientMix(ambientMix);
   }, []);
 
-  // 24-Hour Auto-Rotation Background Engine (Only runs if user explicitly opted in to daily auto-rotation)
+  // 24-Hour Auto-Rotation Background Engine (Countdown mode only)
   useEffect(() => {
-    if (preferences?.autoRotate24h === true && !activeCustomUrl && preferences?.activeBackgroundId?.startsWith('daily-')) {
+    if (preferences?.autoRotate24h === true && !countdownCustomUrl && preferences?.activeBackgroundId?.startsWith('daily-')) {
       const lastRot = preferences?.lastRotationTimestamp || 0;
       const now = Date.now();
       const oneDayMs = 24 * 60 * 60 * 1000;
-      
+
       if (now - lastRot > oneDayMs) {
         const daily = getDailyBackground(preferences?.interests || ['doom', 'marvel'], 0);
-        setActiveBackground(daily);
+        setCountdownBg(daily);
         updatePreferences({
           activeBackgroundId: daily.id,
-          lastRotationTimestamp: now
+          lastRotationTimestamp: now,
         });
       }
     }
-  }, [preferences?.autoRotate24h, activeCustomUrl, preferences?.activeBackgroundId]);
+  }, [preferences?.autoRotate24h, countdownCustomUrl, preferences?.activeBackgroundId]);
 
-  // Synchronize active wallpaper whenever preferences update from cloud / storage
+  // Synchronize Countdown wallpaper when preferences update from cloud / storage
   useEffect(() => {
     if (preferences?.activeCustomImageUrl) {
-      setActiveCustomUrl(preferences.activeCustomImageUrl);
+      setCountdownCustomUrl(preferences.activeCustomImageUrl);
     } else {
-      setActiveCustomUrl(undefined);
-      if (preferences?.activeBackgroundId) {
-        const found = CURATED_BACKGROUNDS.find(b => b.id === preferences.activeBackgroundId);
-        if (found) {
-          setActiveBackground(found);
-          return;
-        }
-      }
-      const daily = getDailyBackground(preferences?.interests || ['doom', 'marvel'], 0);
-      setActiveBackground(daily);
+      setCountdownCustomUrl(undefined);
+      setCountdownBg(resolveCuratedBg(preferences?.activeBackgroundId, preferences?.interests, false));
     }
   }, [preferences?.activeCustomImageUrl, preferences?.activeBackgroundId, preferences?.interests]);
+
+  // Synchronize Pomodoro wallpaper when preferences update from cloud / storage
+  useEffect(() => {
+    if (preferences?.pomodoroCustomImageUrl) {
+      setPomodoroCustomUrl(preferences.pomodoroCustomImageUrl);
+    } else {
+      setPomodoroCustomUrl(undefined);
+      setPomodoroBg(resolveCuratedBg(preferences?.pomodoroBackgroundId, preferences?.interests, true));
+    }
+  }, [preferences?.pomodoroCustomImageUrl, preferences?.pomodoroBackgroundId, preferences?.interests]);
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -522,7 +823,7 @@ function AppContent() {
     }
   }, []);
 
-  // Fullscreen listener & Ergonomic Keyboard Shortcuts (F, H, T, Esc)
+  // Fullscreen listener & Ergonomic Keyboard Shortcuts (F, H, T, P, N, Space, Esc)
   useEffect(() => {
     const handleFsChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
@@ -576,10 +877,35 @@ function AppContent() {
       } else if (key === 't') {
         e.preventDefault();
         const presetKeys = Object.keys(CLOCK_PRESETS) as ClockStylePreset[];
-        const idx = presetKeys.indexOf(clockPreset);
+        const idx = Math.max(0, presetKeys.indexOf(activeClockPreset));
         const step = e.shiftKey ? -1 : 1;
         const nextIdx = (idx + step + presetKeys.length) % presetKeys.length;
         applyThemePreset(presetKeys[nextIdx], true);
+      } else if (key === 'p') {
+        e.preventDefault();
+        soundEngine.playSelect();
+        handleChangeAppMode(appMode === 'countdown' ? 'pomodoro' : 'countdown');
+      } else if (key === 'v' && appMode === 'pomodoro' && !isAnyPanelOpen) {
+        e.preventDefault();
+        soundEngine.playSelect();
+        const order = ['focus', 'ambient', 'home'] as const;
+        const curr = pomodoroSettings.viewMode || 'focus';
+        const nextView = order[(order.indexOf(curr) + 1) % order.length];
+        handleUpdatePomodoroSettings({ viewMode: nextView });
+        showToast(
+          nextView === 'ambient'
+            ? '☁️ Flocus Ambient Sanctuary'
+            : nextView === 'home'
+            ? '🏠 Flocus Home Clock'
+            : '💡 Cozy Focus Timer'
+        );
+      } else if (key === 'n') {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        setIsBrainDumpOpen(true);
+      } else if (e.code === 'Space' && appMode === 'pomodoro' && !isAnyPanelOpen) {
+        e.preventDefault();
+        pomodoro.toggleRun();
       }
     };
 
@@ -592,61 +918,132 @@ function AppContent() {
   }, [
     isAnyPanelOpen,
     isHudLockedHidden,
-    clockPreset,
+    activeClockPreset,
+    appMode,
+    pomodoro,
+    pomodoroSettings.viewMode,
     closeAllPanels,
     wakeHud,
     toggleFullscreen,
     applyThemePreset,
+    handleChangeAppMode,
+    handleUpdatePomodoroSettings,
     showToast,
   ]);
 
+  const handleSetClockVolume = (vol: number) => {
+    soundEngine.setClockVolume(vol);
+    if (isPomodoroMode) {
+      setPomodoroClockVolume(vol);
+      updatePreferences({ pomodoroClockVolume: vol });
+    } else {
+      setCountdownClockVolume(vol);
+      updatePreferences({ volume: vol });
+    }
+  };
+
+  const handleSetClockMuted = (muted: boolean) => {
+    soundEngine.setClockMuted(muted);
+    if (isPomodoroMode) {
+      setPomodoroIsClockMuted(muted);
+      updatePreferences({ pomodoroClockMuted: muted });
+    } else {
+      setCountdownIsClockMuted(muted);
+      updatePreferences({ isMuted: muted });
+    }
+  };
+
   const handleToggleClockMute = () => {
-    const next = !isClockMuted;
-    setIsClockMuted(next);
-    soundEngine.setClockMuted(next);
-    updatePreferences({ isMuted: next });
+    handleSetClockMuted(!isClockMuted);
     soundEngine.playSelect();
   };
 
+  const handleSetSoundType = (type: SoundEffectType) => {
+    soundEngine.setSoundType(type);
+    if (isPomodoroMode) {
+      setPomodoroSoundType(type);
+      updatePreferences({ pomodoroSoundType: type });
+    } else {
+      setCountdownSoundType(type);
+      updatePreferences({ soundType: type });
+    }
+  };
+
+  const handleSetMusicVolume = (vol: number) => {
+    soundEngine.setMusicVolume(vol);
+    if (isPomodoroMode) {
+      setPomodoroMusicVolume(vol);
+      updatePreferences({ pomodoroMusicVolume: vol });
+    } else {
+      setCountdownMusicVolume(vol);
+      updatePreferences({ musicVolume: vol });
+    }
+  };
+
+  const handleSetMusicMuted = (muted: boolean) => {
+    soundEngine.setMusicMuted(muted);
+    if (isPomodoroMode) {
+      setPomodoroIsMusicMuted(muted);
+      updatePreferences({ pomodoroIsMusicMuted: muted });
+    } else {
+      setCountdownIsMusicMuted(muted);
+      updatePreferences({ isMusicMuted: muted });
+    }
+  };
+
   const handleToggleMusicMute = () => {
-    const next = !isMusicMuted;
-    setIsMusicMuted(next);
-    soundEngine.setMusicMuted(next);
-    updatePreferences({ isMusicMuted: next });
+    handleSetMusicMuted(!isMusicMuted);
     soundEngine.playSelect();
   };
+
+  const handleSetAmbientDrone = (active: boolean) => {
+    soundEngine.toggleDrone(active);
+    if (isPomodoroMode) {
+      setPomodoroAmbientDrone(active);
+      updatePreferences({ pomodoroAmbientDrone: active });
+    } else {
+      setCountdownAmbientDrone(active);
+      updatePreferences({ ambientDrone: active });
+    }
+  };
+
+  const activeCustomImageId = isPomodoroMode ? preferences?.pomodoroCustomImageId : preferences?.activeCustomImageId;
+  const activeCustomMediaIsVideo = isPomodoroMode ? preferences?.pomodoroCustomMediaIsVideo : preferences?.activeCustomMediaIsVideo;
+  const activeCustomMediaIsYouTube = isPomodoroMode ? preferences?.pomodoroCustomMediaIsYouTube : preferences?.activeCustomMediaIsYouTube;
+  const activeCustomMediaYouTubeId = isPomodoroMode ? preferences?.pomodoroCustomMediaYouTubeId : preferences?.activeCustomMediaYouTubeId;
 
   // Background Media Detection (YouTube vs Video vs Motion Artwork vs Still Image)
   const isCurrentBgYouTube = Boolean(
     (activeCustomUrl && (
-      preferences?.activeCustomMediaIsYouTube ||
+      activeCustomMediaIsYouTube ||
       extractYouTubeId(activeCustomUrl) !== null ||
       currentUser?.preferences?.customImages?.find(
-        i => i.url === activeCustomUrl || i.id === preferences?.activeCustomImageId
+        i => i.url === activeCustomUrl || i.id === activeCustomImageId
       )?.isYouTube
     )) ||
     (!activeCustomUrl && activeBackground?.isYouTube)
   );
 
   const currentBgYouTubeId =
-    (activeCustomUrl && (preferences?.activeCustomMediaYouTubeId || extractYouTubeId(activeCustomUrl))) ||
+    (activeCustomUrl && (activeCustomMediaYouTubeId || extractYouTubeId(activeCustomUrl))) ||
     (!activeCustomUrl && activeBackground?.youTubeId) ||
     '';
 
   const isCurrentBgVideo = isCurrentBgYouTube || Boolean(
     (activeCustomUrl && (
       activeCustomUrl.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i) ||
-      preferences?.activeCustomMediaIsVideo ||
+      activeCustomMediaIsVideo ||
       currentUser?.preferences?.customImages?.find(
-        i => i.url === activeCustomUrl || i.id === preferences?.activeCustomImageId
+        i => i.url === activeCustomUrl || i.id === activeCustomImageId
       )?.isVideo
     )) ||
-    (!activeCustomUrl && (activeBackground?.isVideo || Boolean(activeBackground?.videoUrl) || preferences?.bgMotionEnabled))
+    (!activeCustomUrl && (activeBackground?.isVideo || Boolean(activeBackground?.videoUrl) || (!isPomodoroMode && preferences?.bgMotionEnabled)))
   );
 
   const currentBgVideoUrl = activeCustomUrl && (
     activeCustomUrl.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i) ||
-    currentUser?.preferences?.customImages?.find(i => i.url === activeCustomUrl || i.id === preferences?.activeCustomImageId)?.isVideo
+    activeCustomMediaIsVideo ||
+    currentUser?.preferences?.customImages?.find(i => i.url === activeCustomUrl || i.id === activeCustomImageId)?.isVideo
   )
     ? activeCustomUrl
     : (!activeCustomUrl && activeBackground?.isVideo && activeBackground?.videoUrl ? activeBackground.videoUrl : undefined);
@@ -655,11 +1052,16 @@ function AppContent() {
     ? activeCustomUrl
     : (activeBackground?.imageUrl || CURATED_BACKGROUNDS[0].imageUrl);
 
-  // Background Video & YouTube Control Handlers
+  // Background Video & YouTube Control Handlers (per mode)
   const handleToggleBgVideoPlay = () => {
     const next = !isBgVideoPlaying;
-    setIsBgVideoPlaying(next);
-    updatePreferences({ bgVideoPlaying: next });
+    if (isPomodoroMode) {
+      setPomodoroIsBgVideoPlaying(next);
+      updatePreferences({ pomodoroBgVideoPlaying: next });
+    } else {
+      setCountdownIsBgVideoPlaying(next);
+      updatePreferences({ bgVideoPlaying: next });
+    }
     if (isCurrentBgYouTube && bgYouTubeIframeRef.current) {
       sendYouTubeCommand(bgYouTubeIframeRef.current, next ? 'playVideo' : 'pauseVideo');
     } else if (bgVideoRef.current) {
@@ -670,8 +1072,13 @@ function AppContent() {
 
   const handleToggleBgVideoMute = () => {
     const next = !isBgVideoMuted;
-    setIsBgVideoMuted(next);
-    updatePreferences({ bgVideoMuted: next });
+    if (isPomodoroMode) {
+      setPomodoroIsBgVideoMuted(next);
+      updatePreferences({ pomodoroBgVideoMuted: next });
+    } else {
+      setCountdownIsBgVideoMuted(next);
+      updatePreferences({ bgVideoMuted: next });
+    }
     if (isCurrentBgYouTube && bgYouTubeIframeRef.current) {
       if (next) {
         sendYouTubeCommand(bgYouTubeIframeRef.current, 'mute');
@@ -686,28 +1093,48 @@ function AppContent() {
   };
 
   const handleBgVideoVolumeChange = (vol: number) => {
-    setBgVideoVolume(vol);
-    updatePreferences({ bgVideoVolume: vol });
+    if (isPomodoroMode) {
+      setPomodoroBgVideoVolume(vol);
+      updatePreferences({ pomodoroBgVideoVolume: vol });
+    } else {
+      setCountdownBgVideoVolume(vol);
+      updatePreferences({ bgVideoVolume: vol });
+    }
     if (isCurrentBgYouTube && bgYouTubeIframeRef.current) {
       sendYouTubeCommand(bgYouTubeIframeRef.current, 'setVolume', [Math.round(vol * 100)]);
       if (vol > 0 && isBgVideoMuted) {
-        setIsBgVideoMuted(false);
         sendYouTubeCommand(bgYouTubeIframeRef.current, 'unMute');
-        updatePreferences({ bgVideoMuted: false });
+        if (isPomodoroMode) {
+          setPomodoroIsBgVideoMuted(false);
+          updatePreferences({ pomodoroBgVideoMuted: false });
+        } else {
+          setCountdownIsBgVideoMuted(false);
+          updatePreferences({ bgVideoMuted: false });
+        }
       }
     } else if (bgVideoRef.current) {
       bgVideoRef.current.volume = vol;
       if (vol > 0 && isBgVideoMuted) {
-        setIsBgVideoMuted(false);
         bgVideoRef.current.muted = false;
-        updatePreferences({ bgVideoMuted: false });
+        if (isPomodoroMode) {
+          setPomodoroIsBgVideoMuted(false);
+          updatePreferences({ pomodoroBgVideoMuted: false });
+        } else {
+          setCountdownIsBgVideoMuted(false);
+          updatePreferences({ bgVideoMuted: false });
+        }
       }
     }
   };
 
   const handleBgVideoSpeedChange = (spd: number) => {
-    setBgVideoSpeed(spd);
-    updatePreferences({ bgVideoSpeed: spd });
+    if (isPomodoroMode) {
+      setPomodoroBgVideoSpeed(spd);
+      updatePreferences({ pomodoroBgVideoSpeed: spd });
+    } else {
+      setCountdownBgVideoSpeed(spd);
+      updatePreferences({ bgVideoSpeed: spd });
+    }
     if (isCurrentBgYouTube && bgYouTubeIframeRef.current) {
       sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [spd]);
     } else if (bgVideoRef.current) {
@@ -806,26 +1233,68 @@ function AppContent() {
   }, [currentTrack.isYouTube, isCurrentBgYouTube, isBgVideoPlaying, isBgVideoMuted, bgVideoVolume, bgVideoSpeed, syncMusicYouTubePlayer, showToast]);
 
   const handleSelectCuratedBackground = (bg: BackgroundItem, asMotion?: boolean) => {
-    setActiveBackground(bg);
-    setActiveCustomUrl(undefined);
     setHasVideoError(false);
     const isVid = asMotion !== undefined ? asMotion : Boolean(bg.isVideo);
-    updatePreferences({
-      activeBackgroundId: bg.id,
-      activeCustomImageUrl: undefined,
-      activeCustomImageId: undefined,
-      activeCustomMediaIsVideo: isVid,
-      activeCustomMediaIsYouTube: Boolean(bg.isYouTube),
-      activeCustomMediaYouTubeId: bg.youTubeId,
-      bgMotionEnabled: isVid,
-    });
+    if (isPomodoroMode) {
+      setPomodoroBg(bg);
+      setPomodoroCustomUrl(undefined);
+      updatePreferences({
+        pomodoroBackgroundId: bg.id,
+        pomodoroCustomImageUrl: undefined,
+        pomodoroCustomImageId: undefined,
+        pomodoroCustomMediaIsVideo: isVid,
+        pomodoroCustomMediaIsYouTube: Boolean(bg.isYouTube),
+        pomodoroCustomMediaYouTubeId: bg.youTubeId,
+      });
+    } else {
+      setCountdownBg(bg);
+      setCountdownCustomUrl(undefined);
+      updatePreferences({
+        activeBackgroundId: bg.id,
+        activeCustomImageUrl: undefined,
+        activeCustomImageId: undefined,
+        activeCustomMediaIsVideo: isVid,
+        activeCustomMediaIsYouTube: Boolean(bg.isYouTube),
+        activeCustomMediaYouTubeId: bg.youTubeId,
+        bgMotionEnabled: isVid,
+      });
+    }
     soundEngine.playSelect();
-    showToast(`✓ Wallpaper applied: ${bg.title}`);
+    showToast(`✓ ${isPomodoroMode ? 'Pomodoro' : 'Countdown'} wallpaper: ${bg.title}`);
   };
 
   const handleSelectCustomUrl = (url: string | undefined, mediaMeta?: { isVideo?: boolean; isYouTube?: boolean; youTubeId?: string; name?: string; id?: string }) => {
-    setActiveCustomUrl(url);
     setHasVideoError(false);
+    if (isPomodoroMode) {
+      setPomodoroCustomUrl(url);
+      if (!url) {
+        updatePreferences({
+          pomodoroCustomImageUrl: undefined,
+          pomodoroCustomImageId: undefined,
+          pomodoroCustomMediaIsVideo: false,
+          pomodoroCustomMediaIsYouTube: false,
+          pomodoroCustomMediaYouTubeId: undefined,
+        });
+        return;
+      }
+      const matched = currentUser?.preferences?.customImages?.find(i => i.url === url || i.id === url || (mediaMeta?.id && i.id === mediaMeta.id));
+      const ytId = mediaMeta?.youTubeId || matched?.youTubeId || extractYouTubeId(url) || undefined;
+      const isYt = mediaMeta?.isYouTube !== undefined ? mediaMeta.isYouTube : Boolean(matched?.isYouTube || ytId);
+      const isVid = mediaMeta?.isVideo !== undefined ? mediaMeta.isVideo : Boolean(matched?.isVideo || isYt || url.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i));
+      updatePreferences({
+        pomodoroCustomImageUrl: url,
+        pomodoroCustomImageId: mediaMeta?.id || matched?.id,
+        pomodoroCustomMediaIsVideo: isVid,
+        pomodoroCustomMediaIsYouTube: isYt,
+        pomodoroCustomMediaYouTubeId: ytId,
+        pomodoroBackgroundId: undefined,
+      });
+      soundEngine.playSelect();
+      showToast(`✓ Pomodoro wallpaper: ${mediaMeta?.name || matched?.name || 'Custom Media'}`);
+      return;
+    }
+
+    setCountdownCustomUrl(url);
     if (!url) {
       updatePreferences({
         activeCustomImageUrl: undefined,
@@ -851,22 +1320,129 @@ function AppContent() {
       activeBackgroundId: undefined,
     });
     soundEngine.playSelect();
-    showToast(`✓ Wallpaper applied: ${mediaMeta?.name || matched?.name || 'Custom Media'}`);
+    showToast(`✓ Countdown wallpaper: ${mediaMeta?.name || matched?.name || 'Custom Media'}`);
   };
 
-  // Compute Adaptive Theme with full customizer settings
+  // Compute Adaptive Theme cleanly from the active mode's own preset & custom settings
   const backgroundPalette = activeCustomUrl ? undefined : activeBackground?.palette;
-  const adaptedTheme = getAdaptedTheme(clockPreset, backgroundPalette, customSettings);
+  const adaptedTheme = getAdaptedTheme(activeClockPreset, backgroundPalette, activeCustomSettings);
+
+  // Study Actions & Helpers
+  const handleToggleGoalComplete = useCallback(
+    (goalId: string) => {
+      const existing = activeCountdown.notes || [];
+      const updated = existing.map(n => (n.id === goalId ? { ...n, completed: !n.completed } : n));
+      updateCountdownNotes(activeCountdown.id, updated);
+    },
+    [activeCountdown.id, activeCountdown.notes, updateCountdownNotes]
+  );
+
+  const handleLogSessionToJournal = useCallback(
+    (session: CompletedFocusSessionInfo, taskLabel: string) => {
+      addJournalEntry({
+        title: taskLabel
+          ? `Cozy Study: ${taskLabel}`
+          : `${session.phaseLabel} (${session.focusedMinutes}m)`,
+        content: `Completed ${session.focusedMinutes} minutes of focused study${
+          taskLabel ? ` on "${taskLabel}"` : ''
+        } (${session.phaseLabel}).`,
+        mood: '🧘 Mindful',
+        tags: ['☕ Study Session'],
+      });
+      pomodoro.dismissLastCompleted();
+      soundEngine.playSuccessCheck();
+      showToast('✓ Study session saved to Visual Journal');
+    },
+    [addJournalEntry, pomodoro, showToast]
+  );
+
+  const handleQuickSaveGoal = useCallback(
+    (text: string) => {
+      const newNote = {
+        id: `note_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        text,
+        completed: false,
+        createdAt: Date.now(),
+      };
+      updateCountdownNotes(activeCountdown.id, [newNote, ...(activeCountdown.notes || [])]);
+      showToast(`✓ Added to ${activeCountdown.title} Goals`);
+    },
+    [activeCountdown.id, activeCountdown.notes, activeCountdown.title, updateCountdownNotes, showToast]
+  );
+
+  const handleQuickSaveJournal = useCallback(
+    (text: string) => {
+      addJournalEntry({
+        title: text.length > 48 ? `${text.slice(0, 48)}…` : text,
+        content: text,
+        mood: appMode === 'pomodoro' ? '⚡ Hyperfocused' : '🧘 Mindful',
+        tags: appMode === 'pomodoro' ? ['🪶 Brain-Dump'] : undefined,
+      });
+      showToast('✓ Quick note saved to Visual Journal');
+    },
+    [addJournalEntry, appMode, showToast]
+  );
+
+  const handleToggleMobileMusicPlay = useCallback(async () => {
+    setHasInteractedAudio(true);
+    if (currentTrack.isSpotify) return;
+    const isPomo = appModeRef.current === 'pomodoro';
+    const next = !isMusicPlaying;
+    if (!next) {
+      setActiveMusicPlaying(false);
+      soundEngine.pauseMusic();
+      updatePreferences(
+        isPomo
+          ? { pomodoroIsMusicPlaying: false, pomodoroMusicTrackId: currentTrack.id }
+          : { isMusicPlaying: false, currentMusicTrackId: currentTrack.id }
+      );
+      return;
+    }
+    let playable = currentTrack;
+    if (
+      currentTrack.isCustom &&
+      !currentTrack.isYouTube &&
+      !currentTrack.url.startsWith('synthetic:') &&
+      (!currentTrack.url || currentTrack.url.startsWith('blob:'))
+    ) {
+      try {
+        const blob = await idbGet(`media_blob_${currentTrack.id}`);
+        if (blob instanceof Blob) {
+          playable = { ...currentTrack, url: URL.createObjectURL(blob) };
+          setActiveTrack(playable);
+        }
+      } catch {}
+    }
+    setActiveMusicPlaying(true);
+    soundEngine.playTrack(playable);
+    updatePreferences(
+      isPomo
+        ? {
+            pomodoroIsMusicPlaying: true,
+            pomodoroMusicTrackId: playable.id,
+            pomodoroMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
+          }
+        : {
+            isMusicPlaying: true,
+            currentMusicTrackId: playable.id,
+            currentMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
+          }
+    );
+  }, [currentTrack, isMusicPlaying, setActiveMusicPlaying, setActiveTrack, updatePreferences]);
 
   // Dual-layer smooth crossfade state when switching artwork/themes
   const [displayedBgMedia, setDisplayedBgMedia] = useState<string>(currentBgMedia);
+  const displayedBgMediaRef = useRef<string>(displayedBgMedia);
+  displayedBgMediaRef.current = displayedBgMedia;
   const [fadingOutBgMedia, setFadingOutBgMedia] = useState<string | null>(null);
   const [isCrossfadePreparing, setIsCrossfadePreparing] = useState(false);
 
   useEffect(() => {
-    if (currentBgMedia === displayedBgMedia) return;
-    setFadingOutBgMedia(displayedBgMedia);
+    const prevMedia = displayedBgMediaRef.current;
+    if (currentBgMedia === prevMedia) return;
+    setFadingOutBgMedia(prevMedia);
     setDisplayedBgMedia(currentBgMedia);
+    displayedBgMediaRef.current = currentBgMedia;
     if (prefersReducedMotion) {
       setFadingOutBgMedia(null);
       setIsCrossfadePreparing(false);
@@ -887,7 +1463,7 @@ function AppContent() {
       if (innerRaf) cancelAnimationFrame(innerRaf);
       window.clearTimeout(timer);
     };
-  }, [currentBgMedia, displayedBgMedia, prefersReducedMotion]);
+  }, [currentBgMedia, prefersReducedMotion]);
 
   // Auto-hiding Zen HUD visibility
   const effectiveHudVisible = !isHudLockedHidden && (isHudActive || isAnyPanelOpen);
@@ -1020,6 +1596,23 @@ function AppContent() {
           background: `radial-gradient(ellipse 86% 48% at 50% 50%, rgba(${adaptedTheme.scrimTint}, ${adaptedTheme.scrimOpacity}) 0%, rgba(${adaptedTheme.scrimTint}, ${(adaptedTheme.scrimOpacity * 0.5).toFixed(3)}) 46%, rgba(${adaptedTheme.scrimTint}, 0) 100%)`,
         }}
       />
+      {/* Per-Mode Comfort Backdrop Layer (Dimmer + Soft Blur + Candlelight Warmth) */}
+      <div
+        className="absolute inset-0 z-[2] pointer-events-none transition-all duration-700 motion-reduce:transition-none"
+        style={{
+          backdropFilter: adaptedTheme.bgBlur > 0 ? `blur(${adaptedTheme.bgBlur}px)` : undefined,
+          WebkitBackdropFilter: adaptedTheme.bgBlur > 0 ? `blur(${adaptedTheme.bgBlur}px)` : undefined,
+          backgroundColor:
+            adaptedTheme.bgDimmer > 0 ? `rgba(10, 8, 6, ${adaptedTheme.bgDimmer})` : 'transparent',
+          backgroundImage:
+            adaptedTheme.bgWarmth > 0
+              ? `radial-gradient(ellipse 90% 60% at 50% 50%, rgba(245, 158, 11, ${(
+                  adaptedTheme.bgWarmth * 0.45
+                ).toFixed(3)}), rgba(120, 53, 15, ${(adaptedTheme.bgWarmth * 0.25).toFixed(3)}))`
+              : undefined,
+        }}
+      />
+
       {/* Gentle edge gradient active while HUD is visible */}
       <div
         className={`absolute inset-0 z-[2] pointer-events-none transition-opacity duration-500 motion-reduce:transition-none ${
@@ -1041,9 +1634,20 @@ function AppContent() {
 
       {/* 3. Auto-Hiding Peripheral Zen HUD Top Cluster */}
       <HeaderDock
+        appMode={appMode}
+        onChangeAppMode={handleChangeAppMode}
         activeCountdown={activeCountdown}
         isMuted={isClockMuted}
         onToggleMute={handleToggleClockMute}
+        hasActiveAmbient={hasActiveAmbient}
+        onOpenAmbientMixer={() => {
+          setIsAmbientMixerOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenBrainDump={() => {
+          setIsBrainDumpOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
         onOpenCountdowns={() => {
           setIsCountdownModalOpen(true);
           soundEngine.playTransitionWhoosh();
@@ -1085,21 +1689,73 @@ function AppContent() {
         onToggleFullscreen={toggleFullscreen}
         isHudVisible={effectiveHudVisible}
         onHudHoverChange={handleHudHoverChange}
+        onMenuOpenChange={setIsHeaderMoreOpen}
       />
 
-      {/* 4. Central Raw, Borderless Editorial Countdown Typography */}
-      <main className="relative z-10 flex-1 flex items-center justify-center w-full no-scrollbar overflow-hidden">
-        <CountdownDisplay
-          targetDate={activeCountdown.targetDate}
-          title={activeCountdown.title}
-          subtitle={activeCountdown.subtitle}
-          theme={adaptedTheme}
-          includeYears={includeYears}
-          onOpenCustomizer={() => {
-            setIsClockCustomizerOpen(true);
-            soundEngine.playTransitionWhoosh();
-          }}
-        />
+      {/* 4. Central Raw, Borderless Editorial Typography Stage (Countdown or Cozy Focus) */}
+      <main
+        className={`relative z-10 flex-1 flex flex-col items-center ${getVerticalAlignmentClass(
+          adaptedTheme
+        )} w-full no-scrollbar overflow-hidden pb-16 sm:pb-0`}
+      >
+        {appMode === 'countdown' ? (
+          <CountdownDisplay
+            targetDate={activeCountdown.targetDate}
+            title={activeCountdown.title}
+            subtitle={activeCountdown.subtitle}
+            theme={adaptedTheme}
+            includeYears={includeYears}
+            onOpenCustomizer={() => {
+              setIsClockCustomizerOpen(true);
+              soundEngine.playTransitionWhoosh();
+            }}
+          />
+        ) : (
+          <PomodoroDisplay
+            theme={adaptedTheme}
+            phase={pomodoro.phase}
+            isRunning={pomodoro.isRunning}
+            remainingSeconds={pomodoro.remainingSeconds}
+            elapsedFlowSeconds={pomodoro.elapsedFlowSeconds}
+            progress={pomodoro.progress}
+            completedCycleCount={pomodoro.completedCycleCount}
+            lastCompletedSession={pomodoro.lastCompletedSession}
+            settings={pomodoroSettings}
+            studyStats={studyStats}
+            activeCountdown={activeCountdown}
+            hasActiveAmbient={hasActiveAmbient}
+            isHudVisible={effectiveHudVisible}
+            onHudHoverChange={handleHudHoverChange}
+            onPopoverOpenChange={setIsPomodoroPopoverOpen}
+            onToggleRun={pomodoro.toggleRun}
+            onReset={pomodoro.reset}
+            onExtendMinutes={pomodoro.extendMinutes}
+            onSwitchPhase={pomodoro.switchPhase}
+            onFinishFlow={pomodoro.finishFlowSession}
+            onSelectPreset={pomodoro.selectPreset}
+            onUpdateSettings={handleUpdatePomodoroSettings}
+            onToggleGoalComplete={handleToggleGoalComplete}
+            onOpenAmbientMixer={() => {
+              setIsAmbientMixerOpen(true);
+              soundEngine.playTransitionWhoosh();
+            }}
+            onOpenClockCustomizer={() => {
+              setIsClockCustomizerOpen(true);
+              soundEngine.playTransitionWhoosh();
+            }}
+            onOpenSoundStudio={() => {
+              setIsSoundStudioOpen(true);
+              soundEngine.playTransitionWhoosh();
+            }}
+            onOpenBackgrounds={() => handleOpenBackgrounds('curated')}
+            onOpenBrainDump={() => {
+              setIsBrainDumpOpen(true);
+              soundEngine.playTransitionWhoosh();
+            }}
+            onLogSessionToJournal={handleLogSessionToJournal}
+            onDismissLastCompleted={pomodoro.dismissLastCompleted}
+          />
+        )}
       </main>
 
       {/* 5. Peripheral Bottom-Left Background Motion Controls */}
@@ -1123,16 +1779,82 @@ function AppContent() {
         />
       )}
 
-      {/* 6. Peripheral Bottom-Right Music Player Mini-Dock */}
+      {/* 5b. Spotify Embedded Mini-Player (Bottom-Left StudyWithMe Card) */}
+      {currentTrack.isSpotify && currentTrack.spotifyEmbedUrl && (
+        <div
+          onMouseEnter={() => handleHudHoverChange(true)}
+          onMouseLeave={() => handleHudHoverChange(false)}
+          className={`fixed left-3 sm:left-4 z-40 transition-all duration-500 motion-reduce:transition-none ${
+            isCurrentBgVideo
+              ? 'bottom-[8.5rem] sm:bottom-[4.75rem]'
+              : 'bottom-[4.75rem] sm:bottom-4'
+          } ${
+            effectiveHudVisible
+              ? 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-0 translate-y-2 pointer-events-none'
+          }`}
+          aria-hidden={!effectiveHudVisible}
+        >
+          <div className="w-[280px] sm:w-[300px] h-[80px] rounded-xl overflow-hidden bg-black/60 backdrop-blur-xl border border-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.55)]">
+            <iframe
+              key={`spotify-${currentTrack.id}-${currentTrack.spotifyEmbedUrl}`}
+              src={currentTrack.spotifyEmbedUrl}
+              title={currentTrack.title}
+              width="100%"
+              height="80"
+              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+              loading="lazy"
+              className="w-full h-[80px] border-0"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* 6. Peripheral Bottom-Right Music Player Mini-Dock (Desktop/Tablet) */}
       <MusicPlayerDock
+        appMode={appMode}
         currentTrack={currentTrack}
-        setCurrentTrack={setCurrentTrack}
+        setCurrentTrack={setActiveTrack}
         isMusicPlaying={isMusicPlaying}
-        setIsMusicPlaying={setIsMusicPlaying}
+        setIsMusicPlaying={setActiveMusicPlaying}
         isMusicMuted={isMusicMuted}
         onToggleMusicMuted={handleToggleMusicMute}
         onAudioInteraction={() => setHasInteractedAudio(true)}
         onOpenSoundStudio={() => setIsSoundStudioOpen(true)}
+        isHudVisible={effectiveHudVisible}
+        onHudHoverChange={handleHudHoverChange}
+      />
+
+      {/* 7. Mobile Bottom Control Dock (< sm) */}
+      <MobileBottomDock
+        appMode={appMode}
+        currentTrack={currentTrack}
+        isMusicPlaying={isMusicPlaying}
+        onToggleMusicPlay={() => { void handleToggleMobileMusicPlay(); }}
+        isPomodoroRunning={pomodoro.isRunning}
+        onTogglePomodoroRun={pomodoro.toggleRun}
+        hasActiveAmbient={hasActiveAmbient}
+        onOpenAmbientMixer={() => {
+          setIsAmbientMixerOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenSoundStudio={() => {
+          setIsSoundStudioOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenBrainDump={() => {
+          setIsBrainDumpOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenJournal={() => {
+          setIsVisualJournalOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenThemes={() => {
+          setIsClockCustomizerOpen(true);
+          soundEngine.playTransitionWhoosh();
+        }}
+        onOpenArtworks={() => handleOpenBackgrounds('curated')}
         isHudVisible={effectiveHudVisible}
         onHudHoverChange={handleHudHoverChange}
       />
@@ -1169,24 +1891,28 @@ function AppContent() {
       {/* 9. First-Interaction Audio Unlock Toast */}
       {!hasInteractedAudio && effectiveHudVisible && (
         <AudioUnlockBanner
+          liftForCenterDock={isPomodoroMode}
           onDismiss={() => {
             setHasInteractedAudio(true);
-            setIsClockMuted(true);
-            soundEngine.setClockMuted(true);
+            handleSetClockMuted(true);
           }}
           onEnableAudio={() => {
             setHasInteractedAudio(true);
-            setIsClockMuted(false);
             soundEngine.init();
-            soundEngine.setClockMuted(false);
-            soundEngine.playTick();
+            if (!isPomodoroMode) {
+              handleSetClockMuted(false);
+              soundEngine.playTick();
+            } else {
+              soundEngine.setClockMuted(isClockMuted);
+              soundEngine.playSelect();
+            }
             if (ambientDrone) {
               soundEngine.toggleDrone(true);
             }
             if (isMusicPlaying) {
-              if (!currentTrack.isYouTube) {
+              if (!currentTrack.isYouTube && !currentTrack.isSpotify) {
                 soundEngine.playTrack(currentTrack);
-              } else if (musicYouTubeIframeRef.current) {
+              } else if (currentTrack.isYouTube && musicYouTubeIframeRef.current) {
                 if (!isMusicMuted) {
                   sendYouTubeCommand(musicYouTubeIframeRef.current, 'unMute');
                   sendYouTubeCommand(musicYouTubeIframeRef.current, 'setVolume', [Math.round(musicVolume * 100)]);
@@ -1203,6 +1929,7 @@ function AppContent() {
         isOpen={isBackgroundModalOpen}
         onClose={() => setIsBackgroundModalOpen(false)}
         initialTab={backgroundModalTab}
+        appMode={appMode}
         onOpenInterests={() => setIsInterestModalOpen(true)}
         activeBackground={activeBackground}
         setActiveBackground={handleSelectCuratedBackground}
@@ -1230,11 +1957,12 @@ function AppContent() {
       <ClockCustomizerModal
         isOpen={isClockCustomizerOpen}
         onClose={() => setIsClockCustomizerOpen(false)}
-        clockPreset={clockPreset}
+        appMode={appMode}
+        clockPreset={activeClockPreset}
         setClockPreset={(preset) => {
           applyThemePreset(preset, false, false);
         }}
-        customSettings={customSettings}
+        customSettings={activeCustomSettings}
         setCustomSettings={handleUpdateCustomSettings}
         activeCountdown={activeCountdown}
         onUpdateCountdown={(event) => {
@@ -1257,74 +1985,41 @@ function AppContent() {
       <SoundManagerModal
         isOpen={isSoundStudioOpen}
         onClose={() => setIsSoundStudioOpen(false)}
+        appMode={appMode}
         soundType={soundType}
-        setSoundType={(type) => {
-          setSoundType(type);
-          soundEngine.setSoundType(type);
-          updatePreferences({ soundType: type });
-        }}
+        setSoundType={handleSetSoundType}
         isMuted={isMusicMuted}
-        onToggleMute={() => {
-          const next = !isMusicMuted;
-          setIsMusicMuted(next);
-          soundEngine.setMusicMuted(next);
-          updatePreferences({ isMusicMuted: next });
-        }}
+        onToggleMute={handleToggleMusicMute}
         isClockMuted={isClockMuted}
         onToggleClockMute={handleToggleClockMute}
         musicVolume={musicVolume}
-        setMusicVolume={(vol) => {
-          setMusicVolume(vol);
-          soundEngine.setMusicVolume(vol);
-          updatePreferences({ musicVolume: vol });
-        }}
+        setMusicVolume={handleSetMusicVolume}
         currentTrack={currentTrack}
-        setCurrentTrack={setCurrentTrack}
+        setCurrentTrack={setActiveTrack}
         isMusicPlaying={isMusicPlaying}
-        setIsMusicPlaying={setIsMusicPlaying}
+        setIsMusicPlaying={setActiveMusicPlaying}
         onAudioInteraction={() => setHasInteractedAudio(true)}
+        ambientMix={ambientMix}
+        onChangeAmbientMix={handleChangeAmbientMix}
       />
 
       <SettingsDrawer
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        appMode={appMode}
         clockVolume={clockVolume}
-        setClockVolume={(vol: number) => {
-          setClockVolume(vol);
-          soundEngine.setClockVolume(vol);
-          updatePreferences({ volume: vol });
-        }}
+        setClockVolume={handleSetClockVolume}
         isClockMuted={isClockMuted}
-        setIsClockMuted={(muted: boolean) => {
-          setIsClockMuted(muted);
-          soundEngine.setClockMuted(muted);
-          updatePreferences({ isMuted: muted });
-        }}
+        setIsClockMuted={handleSetClockMuted}
         soundType={soundType}
-        setSoundType={(type: SoundEffectType) => {
-          setSoundType(type);
-          soundEngine.setSoundType(type);
-          updatePreferences({ soundType: type });
-        }}
+        setSoundType={handleSetSoundType}
         musicVolume={musicVolume}
-        setMusicVolume={(vol: number) => {
-          setMusicVolume(vol);
-          soundEngine.setMusicVolume(vol);
-          updatePreferences({ musicVolume: vol });
-        }}
+        setMusicVolume={handleSetMusicVolume}
         isMusicMuted={isMusicMuted}
-        setIsMusicMuted={(muted: boolean) => {
-          setIsMusicMuted(muted);
-          soundEngine.setMusicMuted(muted);
-          updatePreferences({ isMusicMuted: muted });
-        }}
+        setIsMusicMuted={handleSetMusicMuted}
         ambientDrone={ambientDrone}
-        setAmbientDrone={(active: boolean) => {
-          setAmbientDrone(active);
-          soundEngine.toggleDrone(active);
-          updatePreferences({ ambientDrone: active });
-        }}
-        clockPreset={clockPreset}
+        setAmbientDrone={handleSetAmbientDrone}
+        clockPreset={activeClockPreset}
         setClockPreset={(preset: ClockStylePreset) => {
           applyThemePreset(preset, true, false);
         }}
@@ -1333,6 +2028,8 @@ function AppContent() {
           setIncludeYears(inc);
           updatePreferences({ includeYears: inc });
         }}
+        pomodoroSettings={pomodoroSettings}
+        onUpdatePomodoroSettings={handleUpdatePomodoroSettings}
       />
 
       <AuthModal
@@ -1345,36 +2042,53 @@ function AppContent() {
         onClose={() => setIsCollectionsVaultOpen(false)}
         activeBackground={activeBackground}
         onSelectBackground={handleSelectCustomUrl}
-        currentClockPreset={clockPreset}
+        currentClockPreset={activeClockPreset}
         onSelectClockPreset={(preset) => {
-          setClockPreset(preset);
-          updatePreferences({ clockPreset: preset });
+          applyThemePreset(preset, false, false);
         }}
-        customSettings={customSettings}
+        customSettings={activeCustomSettings}
         onUpdateCustomSettings={handleUpdateCustomSettings}
         currentTrack={currentTrack}
         onSelectMusicTrack={(track) => {
           setHasInteractedAudio(true);
-          setCurrentTrack(track);
-          setIsMusicPlaying(true);
-          soundEngine.playTrack(track);
-          updatePreferences({
-            currentMusicTrackId: track.id,
-            currentMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
-            isMusicPlaying: true,
-          });
+          setActiveTrack(track);
+          const autoPlay = !track.isSpotify;
+          setActiveMusicPlaying(autoPlay);
+          if (!track.isSpotify) {
+            soundEngine.playTrack(track);
+          } else {
+            soundEngine.pauseMusic();
+          }
+          updatePreferences(
+            isPomodoroMode
+              ? {
+                  pomodoroMusicTrackId: track.id,
+                  pomodoroMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+                  pomodoroIsMusicPlaying: autoPlay,
+                }
+              : {
+                  currentMusicTrackId: track.id,
+                  currentMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+                  isMusicPlaying: autoPlay,
+                }
+          );
         }}
         isMusicPlaying={isMusicPlaying}
         onToggleMusicPlay={() => {
+          if (currentTrack.isSpotify) return;
           setHasInteractedAudio(true);
           const next = !isMusicPlaying;
-          setIsMusicPlaying(next);
+          setActiveMusicPlaying(next);
           if (next) {
             soundEngine.playTrack(currentTrack);
           } else {
             soundEngine.pauseMusic();
           }
-          updatePreferences({ isMusicPlaying: next, currentMusicTrackId: currentTrack.id });
+          updatePreferences(
+            isPomodoroMode
+              ? { pomodoroIsMusicPlaying: next, pomodoroMusicTrackId: currentTrack.id }
+              : { isMusicPlaying: next, currentMusicTrackId: currentTrack.id }
+          );
         }}
         onShowToast={showToast}
       />
@@ -1384,6 +2098,28 @@ function AppContent() {
         onClose={() => setIsVisualJournalOpen(false)}
         onShowToast={showToast}
       />
+
+      <AmbientMixerPopover
+        isOpen={isAmbientMixerOpen}
+        onClose={() => setIsAmbientMixerOpen(false)}
+        appMode={appMode}
+        ambientMix={ambientMix}
+        onChangeMix={handleChangeAmbientMix}
+        pomodoroSettings={pomodoroSettings}
+        onUpdatePomodoroSettings={handleUpdatePomodoroSettings}
+        activeCustomSettings={activeCustomSettings}
+        onUpdateCustomSettings={handleUpdateCustomSettings}
+      />
+
+      {isBrainDumpOpen && (
+        <QuickBrainDumpModal
+          isOpen={isBrainDumpOpen}
+          onClose={() => setIsBrainDumpOpen(false)}
+          activeCountdownTitle={activeCountdown.title}
+          onSaveToGoal={handleQuickSaveGoal}
+          onSaveToJournal={handleQuickSaveJournal}
+        />
+      )}
     </div>
   );
 }

@@ -6,8 +6,17 @@ import {
   type CountdownEvent,
   type CountdownNote,
   type ClockCustomSettings,
+  type AppMode,
+  type PomodoroSettings,
+  type AmbientMixState,
+  type StudyStats,
   DEFAULT_COUNTDOWN_EVENTS,
   DEFAULT_CLOCK_CUSTOM_SETTINGS,
+  DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS,
+  DEFAULT_POMODORO_SETTINGS,
+  DEFAULT_AMBIENT_MIX,
+  DEFAULT_STUDY_STATS,
+  getLocalDateKey,
 } from '../utils/countdown';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import {
@@ -102,6 +111,34 @@ export interface UserProfile {
     bgVideoPlaying?: boolean;
     bgVideoSpeed?: number;
     bgMotionEnabled?: boolean;
+    // Cozy Pomodoro Mode, Ambient Mixer & Daily Study Stats
+    appMode?: AppMode;
+    pomodoroSettings?: PomodoroSettings;
+    ambientMix?: AmbientMixState;
+    studyStats?: StudyStats;
+    // Independent Pomodoro Background, Music, Ticks & Clock Styling
+    pomodoroBackgroundId?: string;
+    pomodoroCustomImageUrl?: string;
+    pomodoroCustomImageId?: string;
+    pomodoroCustomMediaIsVideo?: boolean;
+    pomodoroCustomMediaIsYouTube?: boolean;
+    pomodoroCustomMediaYouTubeId?: string;
+    pomodoroBgVideoVolume?: number;
+    pomodoroBgVideoMuted?: boolean;
+    pomodoroBgVideoPlaying?: boolean;
+    pomodoroBgVideoSpeed?: number;
+    pomodoroBgMotionEnabled?: boolean;
+    pomodoroMusicTrackId?: string;
+    pomodoroMusicYouTubeId?: string;
+    pomodoroMusicVolume?: number;
+    pomodoroIsMusicMuted?: boolean;
+    pomodoroIsMusicPlaying?: boolean;
+    pomodoroAmbientDrone?: boolean;
+    pomodoroSoundType?: SoundEffectType;
+    pomodoroClockVolume?: number;
+    pomodoroClockMuted?: boolean;
+    pomodoroClockPreset?: ClockStylePreset;
+    pomodoroClockCustomSettings?: ClockCustomSettings;
   };
 }
 
@@ -128,6 +165,7 @@ interface AuthContextType {
   removeCustomCountdown: (id: string) => void;
   updateCountdownNotes: (countdownId: string, notes: CountdownNote[]) => void;
   updateClockCustomSettings: (settings: ClockCustomSettings) => void;
+  recordStudySession: (minutes: number, incrementSessionCount?: boolean) => void;
   isFirebaseConfigured: boolean;
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
   signInWithGoogle: () => Promise<{ success: boolean; error?: string }>;
@@ -187,6 +225,27 @@ const DEFAULT_GUEST: UserProfile = {
     bgVideoMuted: true,
     bgVideoPlaying: true,
     bgVideoSpeed: 1.0,
+    // Cozy Pomodoro defaults (Independent from Countdown)
+    appMode: 'countdown',
+    pomodoroSettings: DEFAULT_POMODORO_SETTINGS,
+    ambientMix: DEFAULT_AMBIENT_MIX,
+    studyStats: DEFAULT_STUDY_STATS,
+    pomodoroBackgroundId: 'cozy-seoul-sunrise',
+    pomodoroBgVideoVolume: 0.7,
+    pomodoroBgVideoMuted: true,
+    pomodoroBgVideoPlaying: true,
+    pomodoroBgVideoSpeed: 1.0,
+    pomodoroMusicTrackId: 'marvel-lofi-chill',
+    pomodoroMusicYouTubeId: 'jfKfPfyJRdk',
+    pomodoroMusicVolume: 0.5,
+    pomodoroIsMusicMuted: false,
+    pomodoroIsMusicPlaying: false,
+    pomodoroAmbientDrone: false,
+    pomodoroSoundType: 'none',
+    pomodoroClockVolume: 0.4,
+    pomodoroClockMuted: false,
+    pomodoroClockPreset: 'seoul_sunrise',
+    pomodoroClockCustomSettings: DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS,
   }
 };
 
@@ -241,6 +300,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               if (matched.youTubeId) youTubeId = matched.youTubeId;
             }
           }
+          let pomoUrl = currentUser.preferences.pomodoroCustomImageUrl;
+          const pomoId = currentUser.preferences.pomodoroCustomImageId;
+          let pomoIsVideo = currentUser.preferences.pomodoroCustomMediaIsVideo;
+          let pomoIsYouTube = currentUser.preferences.pomodoroCustomMediaIsYouTube;
+          let pomoYouTubeId = currentUser.preferences.pomodoroCustomMediaYouTubeId;
+          if (pomoId || pomoUrl) {
+            const matchedPomo = restored.find(
+              i => (pomoId && i.id === pomoId) ||
+                   (pomoUrl && (i.id === pomoUrl || i.storageKey === pomoUrl || i.url === pomoUrl))
+            );
+            if (matchedPomo) {
+              pomoUrl = matchedPomo.url;
+              if (matchedPomo.isVideo !== undefined) pomoIsVideo = matchedPomo.isVideo;
+              if (matchedPomo.isYouTube !== undefined) pomoIsYouTube = matchedPomo.isYouTube;
+              if (matchedPomo.youTubeId) pomoYouTubeId = matchedPomo.youTubeId;
+            }
+          }
           setCurrentUser(prev => ({
             ...prev,
             preferences: {
@@ -250,6 +326,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               activeCustomMediaIsVideo: isVideo,
               activeCustomMediaIsYouTube: isYouTube,
               activeCustomMediaYouTubeId: youTubeId,
+              pomodoroCustomImageUrl: pomoUrl,
+              pomodoroCustomMediaIsVideo: pomoIsVideo,
+              pomodoroCustomMediaIsYouTube: pomoIsYouTube,
+              pomodoroCustomMediaYouTubeId: pomoYouTubeId,
             }
           }));
         }
@@ -279,6 +359,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 );
                 if (activeImg) {
                   profile.preferences.activeCustomImageUrl = activeImg.url;
+                }
+              }
+              if (profile.preferences.pomodoroCustomImageUrl) {
+                const pomoImg = profile.preferences.customImages.find(
+                  i => i.id === profile.preferences.pomodoroCustomImageUrl || i.storageKey === profile.preferences.pomodoroCustomImageUrl || i.url === profile.preferences.pomodoroCustomImageUrl
+                );
+                if (pomoImg) {
+                  profile.preferences.pomodoroCustomImageUrl = pomoImg.url;
                 }
               }
             }
@@ -350,6 +438,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   );
                   if (activeImg) {
                     profile.preferences.activeCustomImageUrl = activeImg.url;
+                  }
+                }
+                if (profile.preferences.pomodoroCustomImageUrl) {
+                  const pomoImg = profile.preferences.customImages.find(
+                    i => i.id === profile.preferences.pomodoroCustomImageUrl || i.storageKey === profile.preferences.pomodoroCustomImageUrl || i.url === profile.preferences.pomodoroCustomImageUrl
+                  );
+                  if (pomoImg) {
+                    profile.preferences.pomodoroCustomImageUrl = pomoImg.url;
                   }
                 }
               }
@@ -514,6 +610,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 profile.preferences.activeCustomImageUrl = activeImg.url;
               }
             }
+            if (profile.preferences.pomodoroCustomImageUrl) {
+              const pomoImg = profile.preferences.customImages.find(
+                i => i.id === profile.preferences.pomodoroCustomImageUrl || i.storageKey === profile.preferences.pomodoroCustomImageUrl || i.url === profile.preferences.pomodoroCustomImageUrl
+              );
+              if (pomoImg) {
+                profile.preferences.pomodoroCustomImageUrl = pomoImg.url;
+              }
+            }
           }
           setCurrentUser(profile);
         }
@@ -545,32 +649,54 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isYouTube: img.isYouTube,
       youTubeId: img.youTubeId,
     };
-    setCurrentUser(prev => ({
-      ...prev,
-      preferences: {
-        ...prev.preferences,
-        customImages: [newImage, ...prev.preferences.customImages.filter(i => i.id !== newImage.id)],
-        activeCustomImageUrl: newImage.url,
-        activeCustomImageId: newImage.id,
-        activeCustomMediaIsVideo: newImage.isVideo,
-        activeCustomMediaIsYouTube: newImage.isYouTube,
-        activeCustomMediaYouTubeId: newImage.youTubeId,
-        activeBackgroundId: undefined,
+    setCurrentUser(prev => {
+      const isPomodoro = prev.preferences.appMode === 'pomodoro';
+      const nextCustomImages = [newImage, ...prev.preferences.customImages.filter(i => i.id !== newImage.id)];
+      if (isPomodoro) {
+        return {
+          ...prev,
+          preferences: {
+            ...prev.preferences,
+            customImages: nextCustomImages,
+            pomodoroCustomImageUrl: newImage.url,
+            pomodoroCustomImageId: newImage.id,
+            pomodoroCustomMediaIsVideo: newImage.isVideo,
+            pomodoroCustomMediaIsYouTube: newImage.isYouTube,
+            pomodoroCustomMediaYouTubeId: newImage.youTubeId,
+            pomodoroBackgroundId: undefined,
+          },
+        };
       }
-    }));
+      return {
+        ...prev,
+        preferences: {
+          ...prev.preferences,
+          customImages: nextCustomImages,
+          activeCustomImageUrl: newImage.url,
+          activeCustomImageId: newImage.id,
+          activeCustomMediaIsVideo: newImage.isVideo,
+          activeCustomMediaIsYouTube: newImage.isYouTube,
+          activeCustomMediaYouTubeId: newImage.youTubeId,
+          activeBackgroundId: undefined,
+        },
+      };
+    });
   };
 
   const removeCustomImage = (id: string) => {
     deleteImageBlob(id).catch(console.warn);
     setCurrentUser(prev => {
+      const targetUrl = prev.preferences.customImages.find(i => i.id === id)?.url;
       const filtered = prev.preferences.customImages.filter(img => img.id !== id);
-      const isCurrentActive = prev.preferences.activeCustomImageUrl === prev.preferences.customImages.find(i => i.id === id)?.url;
+      const isCurrentActive = prev.preferences.activeCustomImageUrl === targetUrl;
+      const isPomoActive = prev.preferences.pomodoroCustomImageUrl === targetUrl;
       return {
         ...prev,
         preferences: {
           ...prev.preferences,
           customImages: filtered,
           activeCustomImageUrl: isCurrentActive ? undefined : prev.preferences.activeCustomImageUrl,
+          pomodoroCustomImageUrl: isPomoActive ? undefined : prev.preferences.pomodoroCustomImageUrl,
         }
       };
     });
@@ -599,6 +725,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(prev => {
       const existing = prev.preferences.customMusicTracks || [];
       const updated = [newTrack, ...existing.filter(t => t.id !== newTrack.id)];
+      const isPomodoro = prev.preferences.appMode === 'pomodoro';
+      if (isPomodoro) {
+        return {
+          ...prev,
+          preferences: {
+            ...prev.preferences,
+            customMusicTracks: updated,
+            pomodoroMusicTrackId: newTrack.id,
+            pomodoroMusicYouTubeId: newTrack.isYouTube ? newTrack.youTubeId : undefined,
+          },
+        };
+      }
       return {
         ...prev,
         preferences: {
@@ -774,6 +912,65 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }));
   };
 
+  const recordStudySession = (minutes: number, incrementSessionCount: boolean = true) => {
+    const safeMinutes = Math.max(0, Math.round(minutes));
+    if (safeMinutes <= 0 && !incrementSessionCount) return;
+
+    const todayKey = getLocalDateKey();
+    const yd = new Date();
+    yd.setDate(yd.getDate() - 1);
+    const yesterdayKey = getLocalDateKey(yd);
+
+    setCurrentUser(prev => {
+      const existingStats = prev.preferences.studyStats || DEFAULT_STUDY_STATS;
+      const records = [...(existingStats.records || [])];
+      const idx = records.findIndex(r => r.dateKey === todayKey);
+
+      if (idx >= 0) {
+        records[idx] = {
+          ...records[idx],
+          focusedMinutes: records[idx].focusedMinutes + safeMinutes,
+          completedSessions: records[idx].completedSessions + (incrementSessionCount ? 1 : 0),
+        };
+      } else {
+        records.push({
+          dateKey: todayKey,
+          focusedMinutes: safeMinutes,
+          completedSessions: incrementSessionCount ? 1 : 0,
+        });
+      }
+
+      // Keep rolling 90 days sorted chronologically to keep Firestore doc compact
+      const trimmedRecords = records
+        .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+        .slice(-90);
+
+      let nextStreak = existingStats.currentStreakDays || 0;
+      if (existingStats.lastStudyDate === todayKey) {
+        nextStreak = Math.max(1, nextStreak);
+      } else if (existingStats.lastStudyDate === yesterdayKey) {
+        nextStreak = Math.max(1, nextStreak + 1);
+      } else {
+        nextStreak = 1;
+      }
+
+      const nextLongest = Math.max(existingStats.longestStreakDays || 0, nextStreak);
+
+      return {
+        ...prev,
+        preferences: {
+          ...prev.preferences,
+          studyStats: {
+            records: trimmedRecords,
+            currentStreakDays: nextStreak,
+            longestStreakDays: nextLongest,
+            lastStudyDate: todayKey,
+          },
+        },
+      };
+    });
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -799,6 +996,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         removeCustomCountdown: deleteCountdown,
         updateCountdownNotes,
         updateClockCustomSettings,
+        recordStudySession,
         isFirebaseConfigured,
         resetPassword,
         signInWithGoogle

@@ -16,8 +16,17 @@ import {
   Clock,
   Sparkles,
   Loader2,
+  CloudRain,
+  Flame,
+  BookOpen,
 } from 'lucide-react';
 import { soundEngine, type SoundEffectType, type MusicTrack, BUILTIN_MUSIC_TRACKS } from '../audio/soundEngine';
+import {
+  type AppMode,
+  type AmbientLayerId,
+  type AmbientMixState,
+  DEFAULT_AMBIENT_MIX,
+} from '../utils/countdown';
 import { useAuth } from '../context/AuthContext';
 import { get, set as idbSet, del as idbDel } from 'idb-keyval';
 import { parseMediaUrl, fetchLinkMetadata, type ParsedMedia } from '../utils/mediaUrlParser';
@@ -25,6 +34,7 @@ import { parseMediaUrl, fetchLinkMetadata, type ParsedMedia } from '../utils/med
 interface SoundManagerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  appMode?: AppMode;
   soundType: SoundEffectType;
   setSoundType: (type: SoundEffectType) => void;
   isMuted: boolean;
@@ -38,6 +48,8 @@ interface SoundManagerModalProps {
   isMusicPlaying: boolean;
   setIsMusicPlaying: (playing: boolean) => void;
   onAudioInteraction?: () => void;
+  ambientMix?: AmbientMixState;
+  onChangeAmbientMix?: (mix: AmbientMixState) => void;
 }
 
 const STORAGE_KEY_CUSTOM_TRACKS = 'avengers_clock_custom_tracks_v2';
@@ -45,6 +57,7 @@ const STORAGE_KEY_CUSTOM_TRACKS = 'avengers_clock_custom_tracks_v2';
 export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   isOpen,
   onClose,
+  appMode = 'countdown',
   soundType,
   setSoundType,
   isMuted,
@@ -58,9 +71,12 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   isMusicPlaying,
   setIsMusicPlaying,
   onAudioInteraction,
+  ambientMix = DEFAULT_AMBIENT_MIX,
+  onChangeAmbientMix,
 }) => {
   const { currentUser, updatePreferences, addCustomMusicTrack } = useAuth();
-  const [activeTab, setActiveTab] = useState<'music' | 'ticks'>('music');
+  const isPomodoro = appMode === 'pomodoro';
+  const [activeTab, setActiveTab] = useState<'music' | 'ticks' | 'ambient'>('music');
 
   // Custom Track Upload Form
   const [trackTitle, setTrackTitle] = useState('');
@@ -87,25 +103,46 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
     }
   }, [isOpen, musicVolume]);
 
+  const persistTickType = (nextType: SoundEffectType) => {
+    if (isPomodoro) updatePreferences({ pomodoroSoundType: nextType });
+    else updatePreferences({ soundType: nextType });
+  };
+
+  const persistTrackSelection = (track: MusicTrack, playing: boolean) => {
+    if (isPomodoro) {
+      updatePreferences({
+        pomodoroMusicTrackId: track.id,
+        pomodoroMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+        pomodoroIsMusicPlaying: playing,
+      });
+    } else {
+      updatePreferences({
+        currentMusicTrackId: track.id,
+        currentMusicYouTubeId: track.isYouTube ? track.youTubeId : undefined,
+        isMusicPlaying: playing,
+      });
+    }
+  };
+
   const handleMatchAsClockSound = (url: string, name: string, track?: MusicTrack) => {
     if (url.startsWith('synthetic:')) {
       const mappedType: SoundEffectType = 'doomsday';
       setSoundType(mappedType);
       soundEngine.setSoundType(mappedType);
-      updatePreferences({ soundType: mappedType });
+      persistTickType(mappedType);
       soundEngine.playTick();
       setClockSoundNotice(`"${name}" synced with Doomsday Chronometer Tick.`);
       setTimeout(() => setClockSoundNotice(''), 4000);
       return;
     }
-    if (track?.isYouTube || !url) {
-      setClockSoundNotice('YouTube streams can play as Soundtrack Music; upload an MP3/WAV/MP4 file for custom clock ticks.');
+    if (track?.isYouTube || track?.isSpotify || !url) {
+      setClockSoundNotice('YouTube/Spotify streams play as Soundtrack Music; upload an MP3/WAV/MP4 file for custom clock ticks.');
       setTimeout(() => setClockSoundNotice(''), 4000);
       return;
     }
     soundEngine.setCustomTickAudio(url, name);
     setSoundType('custom');
-    updatePreferences({ soundType: 'custom' });
+    persistTickType('custom');
     soundEngine.playTick();
     setClockSoundNotice(`"${name}" is now active as your Clock Ticking Sound!`);
     setTimeout(() => setClockSoundNotice(''), 4000);
@@ -183,7 +220,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   const handleSelectTrack = async (track: MusicTrack) => {
     onAudioInteraction?.();
     let playable = track;
-    if (track.isCustom && !track.isYouTube && !track.url.startsWith('synthetic:') && (!track.url || track.url.startsWith('blob:'))) {
+    if (track.isCustom && !track.isYouTube && !track.isSpotify && !track.url.startsWith('synthetic:') && (!track.url || track.url.startsWith('blob:'))) {
       try {
         const blob = await get(`media_blob_${track.id}`);
         if (blob instanceof Blob) {
@@ -195,11 +232,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
     setCurrentTrack(playable);
     soundEngine.playTrack(playable);
     setIsMusicPlaying(true);
-    updatePreferences({
-      currentMusicTrackId: playable.id,
-      currentMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
-      isMusicPlaying: true,
-    });
+    persistTrackSelection(playable, true);
     soundEngine.playSelect();
   };
 
@@ -209,12 +242,12 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
     if (!next) {
       setIsMusicPlaying(false);
       soundEngine.pauseMusic();
-      updatePreferences({ isMusicPlaying: false, currentMusicTrackId: currentTrack.id });
+      persistTrackSelection(currentTrack, false);
       return;
     }
 
     let playable = currentTrack;
-    if (currentTrack.isCustom && !currentTrack.isYouTube && !currentTrack.url.startsWith('synthetic:') && (!currentTrack.url || currentTrack.url.startsWith('blob:'))) {
+    if (currentTrack.isCustom && !currentTrack.isYouTube && !currentTrack.isSpotify && !currentTrack.url.startsWith('synthetic:') && (!currentTrack.url || currentTrack.url.startsWith('blob:'))) {
       try {
         const blob = await get(`media_blob_${currentTrack.id}`);
         if (blob instanceof Blob) {
@@ -225,14 +258,10 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
     }
     setIsMusicPlaying(true);
     soundEngine.playTrack(playable);
-    updatePreferences({
-      isMusicPlaying: true,
-      currentMusicTrackId: playable.id,
-      currentMusicYouTubeId: playable.isYouTube ? playable.youTubeId : undefined,
-    });
+    persistTrackSelection(playable, true);
   };
 
-  // Listen to track URL changes to auto-detect YouTube and autofill title/artist
+  // Listen to track URL changes to auto-detect YouTube / Spotify and autofill title/artist
   const handleTrackUrlChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setTrackUrl(val);
@@ -261,17 +290,20 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   const handleAddUrlTrack = (e: React.FormEvent) => {
     e.preventDefault();
     if (!trackUrl.trim()) {
-      setError('Please provide a media stream URL or YouTube link');
+      setError('Please provide a media stream URL, YouTube, or Spotify link');
       return;
     }
 
     const trimmed = trackUrl.trim();
     const parsed = parseMediaUrl(trimmed);
     const isYouTube = parsed.type === 'youtube';
+    const isSpotify = parsed.type === 'spotify';
     const youTubeId = isYouTube ? parsed.id : undefined;
     const isVideo = isYouTube || parsed.type === 'video' || !!trimmed.match(/\.(mp4|webm|mov|mkv|m4v)/i);
     const title = trackTitle.trim() || parsed.defaultTitle || (isVideo ? 'Web Video Soundtrack' : 'Web Audio Stream');
-    const artist = trackArtist.trim() || (isYouTube ? 'YouTube Soundtrack' : (currentUser?.username || 'Web Stream'));
+    const artist =
+      trackArtist.trim() ||
+      (isYouTube ? 'YouTube Soundtrack' : isSpotify ? 'Spotify Playlist' : (currentUser?.username || 'Web Stream'));
 
     const newTrack: MusicTrack = {
       id: `custom_music_${Date.now()}`,
@@ -282,6 +314,8 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
       isVideo,
       isYouTube,
       youTubeId,
+      isSpotify,
+      spotifyEmbedUrl: isSpotify ? parsed.embedUrl : undefined,
     };
 
     const updated = [newTrack, ...customTracks];
@@ -362,9 +396,8 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
     if (!file) return;
     const objectUrl = URL.createObjectURL(file);
     soundEngine.setCustomTickAudio(objectUrl);
-    soundEngine.setCustomTickAudio(objectUrl);
     setSoundType('custom');
-    updatePreferences({ soundType: 'custom' });
+    persistTickType('custom');
     soundEngine.playTick();
   };
 
@@ -379,11 +412,22 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
               <Music className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-lg sm:text-xl font-black font-display text-white">
-                Audio &amp; Soundtrack Studio
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg sm:text-xl font-black font-display text-white">
+                  Audio &amp; Soundtrack Studio
+                </h2>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${
+                    isPomodoro
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                      : 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                  }`}
+                >
+                  {isPomodoro ? 'Cozy Focus' : 'Countdown'}
+                </span>
+              </div>
               <p className="text-[11px] text-neutral-400">
-                Ambient themes, clock ticking profiles &amp; custom audio
+                Separate soundtracks &amp; ticks saved independently for {isPomodoro ? 'Pomodoro' : 'Countdown'}
               </p>
             </div>
           </div>
@@ -397,26 +441,36 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
         </div>
 
         {/* Tab Selector */}
-        <div className="flex items-center gap-2 px-6 py-3 border-b border-white/5 bg-neutral-900/40">
+        <div className="flex items-center gap-2 px-6 py-3 border-b border-white/5 bg-neutral-900/40 overflow-x-auto no-scrollbar">
           <button
             onClick={() => setActiveTab('music')}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all ${
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 ${
               activeTab === 'music'
                 ? 'bg-emerald-500 text-black shadow-[0_0_12px_rgba(0,255,136,0.3)]'
                 : 'text-neutral-300 hover:bg-white/5'
             }`}
           >
-            🎵 Background Soundtrack & Music
+            🎵 Soundtracks
+          </button>
+          <button
+            onClick={() => setActiveTab('ambient')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 ${
+              activeTab === 'ambient'
+                ? 'bg-amber-400 text-black shadow-[0_0_12px_rgba(251,191,36,0.3)]'
+                : 'text-neutral-300 hover:bg-white/5'
+            }`}
+          >
+            🌧️ Cozy Ambient
           </button>
           <button
             onClick={() => setActiveTab('ticks')}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all ${
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 ${
               activeTab === 'ticks'
                 ? 'bg-emerald-500 text-black shadow-[0_0_12px_rgba(0,255,136,0.3)]'
                 : 'text-neutral-300 hover:bg-white/5'
             }`}
           >
-            ⏱️ Clock Ticking Sound Effects
+            ⏱️ Clock Ticks
           </button>
         </div>
 
@@ -506,7 +560,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                       setMusicVol(val);
                       soundEngine.setMusicVolume(val);
                       if (setMusicVolume) setMusicVolume(val);
-                      updatePreferences({ musicVolume: val });
+                      updatePreferences(isPomodoro ? { pomodoroMusicVolume: val } : { musicVolume: val });
                     }}
                     className="w-full sm:w-64 accent-emerald-500 cursor-pointer"
                   />
@@ -554,23 +608,31 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                   {/* URL Input (Audio, Video stream or YouTube) */}
                   <form onSubmit={handleAddUrlTrack} className="space-y-2 flex flex-col justify-between">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-neutral-300">Add via Web or YouTube URL</span>
+                      <span className="text-[11px] font-bold text-neutral-300">Add Web, YouTube or Spotify URL</span>
                       {detectedTrackMedia && (
                         <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
                           detectedTrackMedia.type === 'youtube'
                             ? 'bg-rose-950 border border-rose-500/50 text-rose-300'
+                            : detectedTrackMedia.type === 'spotify'
+                            ? 'bg-green-950 border border-green-500/50 text-green-300'
                             : detectedTrackMedia.type === 'video'
                             ? 'bg-violet-950 border border-violet-500/50 text-violet-300'
                             : 'bg-emerald-950 border border-emerald-500/50 text-emerald-300'
                         }`}>
-                          {detectedTrackMedia.type === 'youtube' ? '▶ YouTube Audio' : detectedTrackMedia.type === 'video' ? '🎬 Video OST' : '🎵 Web Audio'}
+                          {detectedTrackMedia.type === 'youtube'
+                            ? '▶ YouTube Audio'
+                            : detectedTrackMedia.type === 'spotify'
+                            ? '🎧 Spotify Playlist'
+                            : detectedTrackMedia.type === 'video'
+                            ? '🎬 Video OST'
+                            : '🎵 Web Audio'}
                         </span>
                       )}
                     </div>
                     <div className="relative">
                       <input
                         type="url"
-                        placeholder="Paste YouTube (watch, shorts) or MP3/MP4 URL"
+                        placeholder="Paste YouTube, Spotify, or MP3/MP4 URL"
                         value={trackUrl}
                         onChange={handleTrackUrlChange}
                         className="w-full px-3 py-1.5 pr-8 rounded-lg bg-black border border-neutral-700 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-emerald-500"
@@ -646,6 +708,11 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                               {t.isYouTube && (
                                 <span className="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-500/40 text-[9px] text-rose-300 font-bold uppercase shrink-0 flex items-center gap-0.5">
                                   ▶ YOUTUBE
+                                </span>
+                              )}
+                              {t.isSpotify && (
+                                <span className="px-1.5 py-0.5 rounded bg-green-950/80 border border-green-500/40 text-[9px] text-green-300 font-bold uppercase shrink-0 flex items-center gap-0.5">
+                                  🎧 SPOTIFY
                                 </span>
                               )}
                               {!t.isYouTube && t.isVideo && (
@@ -741,6 +808,12 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                         ? 'Grandfather Mechanical Escapement'
                         : soundType === 'tachyon'
                         ? 'Tachyon Hologram Pulse'
+                        : soundType === 'wooden_tap'
+                        ? 'Cozy Wooden Tap'
+                        : soundType === 'felt_piano'
+                        ? 'Soft Felt Piano Note'
+                        : soundType === 'raindrop'
+                        ? 'Gentle Raindrop Pulse'
                         : 'Muted / Silent'}
                     </h4>
                     <p className="text-[11px] text-neutral-400">Plays synchronously on every countdown second</p>
@@ -761,7 +834,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                       onClick={() => {
                         setSoundType('doomsday');
                         soundEngine.setSoundType('doomsday');
-                        updatePreferences({ soundType: 'doomsday' });
+                        persistTickType('doomsday');
                         soundEngine.playTick();
                       }}
                       className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white text-xs font-bold transition-all"
@@ -823,7 +896,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                       const val = parseFloat(e.target.value);
                       setTickVol(val);
                       soundEngine.setClockVolume(val);
-                      updatePreferences({ volume: val });
+                      updatePreferences(isPomodoro ? { pomodoroClockVolume: val } : { volume: val });
                     }}
                     className="w-32 sm:w-48 accent-emerald-500 cursor-pointer"
                   />
@@ -862,6 +935,21 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                       desc: 'High-frequency chronometer beam click.',
                     },
                     {
+                      id: 'wooden_tap',
+                      label: '🪵 Cozy Rosewood Tap',
+                      desc: 'Soft low-fatigue desk clock tap ideal for studying.',
+                    },
+                    {
+                      id: 'felt_piano',
+                      label: '🎹 Soft Felt Piano',
+                      desc: 'Gentle muted upright felt pulse with warm decay.',
+                    },
+                    {
+                      id: 'raindrop',
+                      label: '💧 Gentle Raindrop Pulse',
+                      desc: 'Soft calming water-drop cadence for quiet focus.',
+                    },
+                    {
                       id: 'none',
                       label: '🔇 Muted / Silent',
                       desc: 'Disable ticking while keeping music soundtrack playing.',
@@ -874,7 +962,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                         onClick={() => {
                           setSoundType(item.id as SoundEffectType);
                           soundEngine.setSoundType(item.id as SoundEffectType);
-                          updatePreferences({ soundType: item.id as SoundEffectType });
+                          persistTickType(item.id as SoundEffectType);
                           if (item.id !== 'none') {
                             soundEngine.playTick();
                           }
@@ -911,6 +999,112 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                     <input type="file" accept="audio/*" onChange={handleUploadCustomTick} className="hidden" />
                   </label>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: COZY AMBIENT MIXER */}
+          {activeTab === 'ambient' && (
+            <div className="space-y-5">
+              <div className="p-4 rounded-2xl bg-amber-950/25 border border-amber-400/30 space-y-2">
+                <h4 className="text-xs sm:text-sm font-bold text-amber-100 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-300" />
+                  Layerable Cozy Study Soundscapes
+                </h4>
+                <p className="text-[11px] text-neutral-300">
+                  Blend rain, fireplace crackle, vinyl warmth, and distant library air underneath any YouTube Lofi stream or uploaded track.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { label: '🌧️ Rainy Desk', mix: { rain: 0.42, fireplace: 0, vinyl: 0.16, library: 0.12 } },
+                  { label: '🔥 Cabin Hearth', mix: { rain: 0.18, fireplace: 0.45, vinyl: 0.12, library: 0 } },
+                  { label: '📚 Library Night', mix: { rain: 0.15, fireplace: 0.1, vinyl: 0, library: 0.38 } },
+                  { label: '🔇 Silence All', mix: DEFAULT_AMBIENT_MIX },
+                ].map((scene) => (
+                  <button
+                    key={scene.label}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      onChangeAmbientMix?.({ ...scene.mix });
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-white/5 hover:bg-amber-400/20 border border-white/10 hover:border-amber-300/40 text-xs font-medium text-neutral-200 transition-all"
+                  >
+                    {scene.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-3">
+                {(
+                  [
+                    {
+                      id: 'rain',
+                      label: 'Rain on Windowpane',
+                      desc: 'Filtered pink rainfall with soft swelling waves',
+                      icon: <CloudRain className="w-4 h-4 text-sky-300" />,
+                    },
+                    {
+                      id: 'fireplace',
+                      label: 'Crackling Fireplace',
+                      desc: 'Deep hearth warmth and soft dry wood crackles',
+                      icon: <Flame className="w-4 h-4 text-amber-300" />,
+                    },
+                    {
+                      id: 'vinyl',
+                      label: 'Warm Lo-Fi Vinyl',
+                      desc: 'Gentle vintage record warmth',
+                      icon: <Disc className="w-4 h-4 text-rose-300" />,
+                    },
+                    {
+                      id: 'library',
+                      label: 'Quiet Study Library',
+                      desc: 'Soft muffled nocturnal reading room atmosphere',
+                      icon: <BookOpen className="w-4 h-4 text-emerald-300" />,
+                    },
+                  ] as { id: AmbientLayerId; label: string; desc: string; icon: React.ReactNode }[]
+                ).map((layer) => {
+                  const val = ambientMix[layer.id] || 0;
+                  return (
+                    <div
+                      key={layer.id}
+                      className={`p-4 rounded-2xl border transition-all ${
+                        val > 0.01
+                          ? 'bg-amber-950/20 border-amber-400/35'
+                          : 'bg-white/5 border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center gap-2.5">
+                          {layer.icon}
+                          <div>
+                            <p className="text-xs font-bold text-white">{layer.label}</p>
+                            <p className="text-[10px] text-neutral-400">{layer.desc}</p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono text-amber-200">
+                          {Math.round(val * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.02"
+                        value={val}
+                        onChange={(e) =>
+                          onChangeAmbientMix?.({
+                            ...ambientMix,
+                            [layer.id]: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-amber-400 cursor-pointer"
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

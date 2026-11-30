@@ -273,6 +273,21 @@ body {
   animation: ambientDrift 28s ease-in-out infinite;
 }
 
+@keyframes breatheSlow {
+  0%, 100% {
+    transform: scale(0.85);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+.animate-breathe-slow {
+  animation: breatheSlow 8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

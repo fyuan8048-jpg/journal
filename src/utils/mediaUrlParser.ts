@@ -2,12 +2,31 @@
 // Supports YouTube (standard, shorts, embed, youtu.be, music.youtube), Vimeo, Direct Audio/Video streams & Images
 
 export interface ParsedMedia {
-  type: 'youtube' | 'spotify' | 'vimeo' | 'video' | 'audio' | 'image' | 'generic';
+  type: 'youtube' | 'spotify' | 'gdrive' | 'vimeo' | 'video' | 'audio' | 'image' | 'generic';
   id?: string;
   embedUrl?: string;
   thumbnailUrl?: string;
   directUrl: string;
   defaultTitle: string;
+}
+
+/**
+ * Extracts Google Drive file ID from common sharing/view/open/uc URLs
+ */
+export function extractGoogleDriveId(url: string): string | null {
+  if (!url) return null;
+  const cleanUrl = url.trim();
+  const patterns = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{8,140})/i,
+    /drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{8,140})/i,
+    /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{8,140})/i,
+    /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{8,140})/i,
+  ];
+  for (const re of patterns) {
+    const match = cleanUrl.match(re);
+    if (match?.[1]) return match[1];
+  }
+  return null;
 }
 
 /**
@@ -94,6 +113,19 @@ export function parseMediaUrl(url: string): ParsedMedia {
       embedUrl: spotifyInfo.embedUrl,
       directUrl: cleanUrl,
       defaultTitle: `Spotify ${spotifyInfo.kind.charAt(0).toUpperCase() + spotifyInfo.kind.slice(1)}`,
+    };
+  }
+
+  // 1c. Google Drive Shared Link / File
+  const driveId = extractGoogleDriveId(cleanUrl);
+  if (driveId) {
+    return {
+      type: 'gdrive',
+      id: driveId,
+      embedUrl: `https://drive.google.com/file/d/${driveId}/preview`,
+      thumbnailUrl: `https://drive.google.com/thumbnail?id=${driveId}&sz=w1600`,
+      directUrl: cleanUrl,
+      defaultTitle: `Google Drive Media (${driveId.slice(0, 6)})`,
     };
   }
 

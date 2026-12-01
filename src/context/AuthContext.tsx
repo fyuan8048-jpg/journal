@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import type { UserInterest, BackgroundItem } from '../data/curatedBackgrounds';
 import type { ClockStylePreset } from '../utils/themeAdapter';
 import type { SoundEffectType, MusicTrack } from '../audio/soundEngine';
@@ -10,12 +10,14 @@ import {
   type PomodoroSettings,
   type AmbientMixState,
   type StudyStats,
+  type BackgroundPlaylistConfig,
   DEFAULT_COUNTDOWN_EVENTS,
   DEFAULT_CLOCK_CUSTOM_SETTINGS,
   DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS,
   DEFAULT_POMODORO_SETTINGS,
   DEFAULT_AMBIENT_MIX,
   DEFAULT_STUDY_STATS,
+  DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
   getLocalDateKey,
 } from '../utils/countdown';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
@@ -26,7 +28,9 @@ import {
   onAuthStateChanged,
   sendPasswordResetEmail,
   GoogleAuthProvider,
-  signInWithPopup
+  signInWithPopup,
+  reauthenticateWithPopup,
+  linkWithPopup,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
@@ -34,6 +38,11 @@ import {
   restoreImagesFromStorage,
   deleteImageBlob,
 } from '../utils/mediaStorage';
+import {
+  syncDriveProxySession,
+  loadStoredDriveSession,
+  clearStoredDriveSession,
+} from '../utils/googleDrive';
 
 export interface UserCustomImage {
   id: string;
@@ -46,6 +55,12 @@ export interface UserCustomImage {
   isVideo?: boolean;
   isYouTube?: boolean;
   youTubeId?: string;
+  driveFileId?: string;
+  driveMimeType?: string;
+  fileSizeBytes?: number;
+  durationSec?: number;
+  isGoogleDrive?: boolean;
+  hasFileHandle?: boolean;
 }
 
 export interface SavedTheme {
@@ -93,6 +108,11 @@ export interface UserProfile {
     clockCustomSettings?: ClockCustomSettings;
     autoRotate24h?: boolean;
     lastRotationTimestamp?: number;
+    // Multi-Background Playlist Loops (Countdown & Pomodoro independent)
+    bgPlaylist?: BackgroundPlaylistConfig;
+    bgPlaylistIndex?: number;
+    pomodoroBgPlaylist?: BackgroundPlaylistConfig;
+    pomodoroBgPlaylistIndex?: number;
     // Music & Audio Persistence
     musicVolume?: number;
     isMusicMuted?: boolean;
@@ -149,7 +169,21 @@ interface AuthContextType {
   signup: (email: string, password: string, username: string, avatar?: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   updatePreferences: (partial: Partial<UserProfile['preferences']>) => void;
-  addCustomImage: (img: Omit<UserCustomImage, 'id' | 'addedAt'> & { id?: string; isVideo?: boolean; isYouTube?: boolean; youTubeId?: string }) => void;
+  addCustomImage: (
+    img: Omit<UserCustomImage, 'id' | 'addedAt'> & {
+      id?: string;
+      isVideo?: boolean;
+      isYouTube?: boolean;
+      youTubeId?: string;
+      driveFileId?: string;
+      driveMimeType?: string;
+      fileSizeBytes?: number;
+      durationSec?: number;
+      isGoogleDrive?: boolean;
+      hasFileHandle?: boolean;
+    },
+    options?: { skipApply?: boolean }
+  ) => UserCustomImage;
   removeCustomImage: (id: string) => void;
   saveRotationArtwork: (bg: BackgroundItem) => void;
   addCustomMusicTrack: (track: MusicTrack) => void;
@@ -169,6 +203,10 @@ interface AuthContextType {
   isFirebaseConfigured: boolean;
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
   signInWithGoogle: () => Promise<{ success: boolean; error?: string }>;
+  driveAccessToken: string | null;
+  driveEmail: string | null;
+  connectGoogleDrive: () => Promise<{ success: boolean; accessToken?: string; error?: string }>;
+  disconnectGoogleDrive: () => Promise<void>;
 }
 
 const STORAGE_KEY_USERS = 'avengers_doomsday_clock_users_v3';
@@ -212,6 +250,10 @@ const DEFAULT_GUEST: UserProfile = {
     clockCustomSettings: DEFAULT_CLOCK_CUSTOM_SETTINGS,
     autoRotate24h: false,
     lastRotationTimestamp: Date.now(),
+    bgPlaylist: DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
+    bgPlaylistIndex: 0,
+    pomodoroBgPlaylist: DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
+    pomodoroBgPlaylistIndex: 0,
     // Audio defaults
     musicVolume: 0.5,
     isMusicMuted: false,
@@ -277,7 +319,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return [DEFAULT_GUEST];
   });
 
-  // Re-hydrate local IndexedDB media on initial load
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(() => {
+    return loadStoredDriveSession()?.accessToken || null;
+  });
+  const [driveEmail, setDriveEmail] = useState<string | null>(() => {
+    return loadStoredDriveSession()?.email || null;
+  });
+  const pendingGuestMergeRef = useRef<UserProfile['preferences'] | null>(null);
+
+  // Restore active Google Drive proxy cookie if sessionStorage still holds an unexpired token
+  useEffect(() => {
+    const stored = loadStoredDriveSession();
+    if (stored?.accessToken) {
+      void syncDriveProxySession(
+        stored.accessToken,
+        Math.max(60, Math.round((stored.expiresAt - Date.now()) / 1000)),
+        stored.email
+      );
+    }
+  }, []);
+
+  // Re-hydrate local IndexedDB media (wallpapers, videos & loop playlists) on initial load
   useEffect(() => {
     const hydrateMediaOnMount = async () => {
       try {
@@ -317,6 +379,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               if (matchedPomo.youTubeId) pomoYouTubeId = matchedPomo.youTubeId;
             }
           }
+
+          const hydratePlaylist = (pl: BackgroundPlaylistConfig | undefined) => {
+            if (!pl?.items?.length) return pl;
+            return {
+              ...pl,
+              items: pl.items.map((item) => {
+                if (!item.customMediaId) return item;
+                const matched = restored.find((i) => i.id === item.customMediaId);
+                return matched?.url ? { ...item, url: matched.url } : item;
+              }),
+            };
+          };
+
           setCurrentUser(prev => ({
             ...prev,
             preferences: {
@@ -330,6 +405,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               pomodoroCustomMediaIsVideo: pomoIsVideo,
               pomodoroCustomMediaIsYouTube: pomoIsYouTube,
               pomodoroCustomMediaYouTubeId: pomoYouTubeId,
+              bgPlaylist: hydratePlaylist(prev.preferences.bgPlaylist),
+              pomodoroBgPlaylist: hydratePlaylist(prev.preferences.pomodoroBgPlaylist),
             }
           }));
         }
@@ -370,6 +447,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 }
               }
             }
+            const guestSnapshot = pendingGuestMergeRef.current;
+            if (guestSnapshot) {
+              pendingGuestMergeRef.current = null;
+              const existingCustomIds = new Set((profile.preferences?.customImages || []).map(i => i.id));
+              const mergedCustom = [
+                ...(profile.preferences?.customImages || []),
+                ...(guestSnapshot.customImages || []).filter(i => !existingCustomIds.has(i.id)),
+              ];
+              profile.preferences = {
+                ...guestSnapshot,
+                ...profile.preferences,
+                customImages: mergedCustom,
+                bgPlaylist: profile.preferences?.bgPlaylist?.items?.length
+                  ? profile.preferences.bgPlaylist
+                  : guestSnapshot.bgPlaylist,
+                pomodoroBgPlaylist: profile.preferences?.pomodoroBgPlaylist?.items?.length
+                  ? profile.preferences.pomodoroBgPlaylist
+                  : guestSnapshot.pomodoroBgPlaylist,
+              };
+            }
             setCurrentUser(profile);
             setUsersList(prev => {
               const list = [...prev];
@@ -378,6 +475,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               else list.push(profile);
               return list;
             });
+          } else if (pendingGuestMergeRef.current) {
+            const guestSnapshot = pendingGuestMergeRef.current;
+            pendingGuestMergeRef.current = null;
+            const newProfile: UserProfile = {
+              id: user.uid,
+              username: user.displayName || currentUser.username || 'Google Operative',
+              email: user.email || '',
+              avatar: DEFAULT_AVATARS[0],
+              createdAt: Date.now(),
+              preferences: { ...DEFAULT_GUEST.preferences, ...guestSnapshot },
+            };
+            setCurrentUser(newProfile);
           }
         } catch (e) {
           console.error('Failed to load user profile from Firestore', e);
@@ -557,6 +666,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isFirebaseConfigured && auth) {
       await signOut(auth);
     }
+    void clearStoredDriveSession();
+    setDriveAccessToken(null);
+    setDriveEmail(null);
     setCurrentUser(DEFAULT_GUEST);
   };
 
@@ -567,6 +679,70 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: true };
     } catch (e: any) {
       return { success: false, error: e.message || 'Failed to send reset email' };
+    }
+  };
+
+  const disconnectGoogleDrive = async () => {
+    await clearStoredDriveSession();
+    setDriveAccessToken(null);
+    setDriveEmail(null);
+  };
+
+  const connectGoogleDrive = async (): Promise<{ success: boolean; accessToken?: string; error?: string }> => {
+    const authInstance = auth;
+    if (!isFirebaseConfigured || !authInstance) {
+      return { success: false, error: 'Firebase Authentication is not configured' };
+    }
+    try {
+      const driveProvider = new GoogleAuthProvider();
+      driveProvider.addScope('https://www.googleapis.com/auth/drive.readonly');
+      driveProvider.setCustomParameters({
+        prompt: 'consent',
+        include_granted_scopes: 'true',
+        ...(authInstance.currentUser?.email ? { login_hint: authInstance.currentUser.email } : {}),
+      });
+
+      if (!authInstance.currentUser && currentUser.id === 'guest') {
+        pendingGuestMergeRef.current = currentUser.preferences;
+      }
+
+      let result;
+      const existing = authInstance.currentUser;
+      if (existing) {
+        const hasGoogle = existing.providerData.some(p => p.providerId === 'google.com');
+        if (hasGoogle) {
+          try {
+            result = await reauthenticateWithPopup(existing, driveProvider);
+          } catch {
+            result = await signInWithPopup(authInstance, driveProvider);
+          }
+        } else {
+          try {
+            result = await linkWithPopup(existing, driveProvider);
+          } catch {
+            result = await signInWithPopup(authInstance, driveProvider);
+          }
+        }
+      } else {
+        result = await signInWithPopup(authInstance, driveProvider);
+      }
+
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const token = credential?.accessToken;
+      if (!token) {
+        return {
+          success: false,
+          error: 'Google did not return a Drive access token. Please grant Google Drive read access in the prompt.',
+        };
+      }
+
+      await syncDriveProxySession(token, 3500, result.user.email || undefined);
+      setDriveAccessToken(token);
+      setDriveEmail(result.user.email || null);
+      return { success: true, accessToken: token };
+    } catch (e: any) {
+      pendingGuestMergeRef.current = null;
+      return { success: false, error: e.message || 'Google Drive connection cancelled or failed' };
     }
   };
 
@@ -640,7 +816,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(prev => ({ ...prev, preferences: { ...prev.preferences, ...partial } }));
   };
 
-  const addCustomImage = (img: Omit<UserCustomImage, 'id' | 'addedAt'> & { id?: string; isVideo?: boolean; isYouTube?: boolean; youTubeId?: string }) => {
+  const addCustomImage: AuthContextType['addCustomImage'] = (img, options) => {
     const newImage: UserCustomImage = {
       ...img,
       id: img.id || `img_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -652,6 +828,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(prev => {
       const isPomodoro = prev.preferences.appMode === 'pomodoro';
       const nextCustomImages = [newImage, ...prev.preferences.customImages.filter(i => i.id !== newImage.id)];
+      if (options?.skipApply) {
+        return {
+          ...prev,
+          preferences: {
+            ...prev.preferences,
+            customImages: nextCustomImages,
+          },
+        };
+      }
       if (isPomodoro) {
         return {
           ...prev,
@@ -681,6 +866,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
       };
     });
+    return newImage;
   };
 
   const removeCustomImage = (id: string) => {
@@ -690,6 +876,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const filtered = prev.preferences.customImages.filter(img => img.id !== id);
       const isCurrentActive = prev.preferences.activeCustomImageUrl === targetUrl;
       const isPomoActive = prev.preferences.pomodoroCustomImageUrl === targetUrl;
+      const stripFromPlaylist = (pl: BackgroundPlaylistConfig | undefined) =>
+        pl
+          ? {
+              ...pl,
+              items: (pl.items || []).filter(item => item.customMediaId !== id),
+            }
+          : pl;
       return {
         ...prev,
         preferences: {
@@ -697,6 +890,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           customImages: filtered,
           activeCustomImageUrl: isCurrentActive ? undefined : prev.preferences.activeCustomImageUrl,
           pomodoroCustomImageUrl: isPomoActive ? undefined : prev.preferences.pomodoroCustomImageUrl,
+          bgPlaylist: stripFromPlaylist(prev.preferences.bgPlaylist),
+          pomodoroBgPlaylist: stripFromPlaylist(prev.preferences.pomodoroBgPlaylist),
         }
       };
     });
@@ -999,7 +1194,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         recordStudySession,
         isFirebaseConfigured,
         resetPassword,
-        signInWithGoogle
+        signInWithGoogle,
+        driveAccessToken,
+        driveEmail,
+        connectGoogleDrive,
+        disconnectGoogleDrive,
       }}
     >
       {children}

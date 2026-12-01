@@ -7,7 +7,7 @@ import { HeaderDock } from './components/HeaderDock';
 import { MobileBottomDock } from './components/MobileBottomDock';
 import { AmbientMixerPopover } from './components/AmbientMixerPopover';
 import { QuickBrainDumpModal } from './components/QuickBrainDumpModal';
-import { BackgroundModal } from './components/BackgroundModal';
+import { BackgroundModal, type TabType as BackgroundTabType } from './components/BackgroundModal';
 import { InterestModal } from './components/InterestModal';
 import { CountdownModal } from './components/CountdownModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -32,13 +32,16 @@ import {
   type AppMode,
   type PomodoroSettings,
   type AmbientMixState,
+  type BackgroundPlaylistConfig,
   DEFAULT_POMODORO_SETTINGS,
   DEFAULT_AMBIENT_MIX,
   DEFAULT_STUDY_STATS,
+  DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
 } from './utils/countdown';
 import { usePomodoro, type CompletedFocusSessionInfo } from './hooks/usePomodoro';
 import { Eye, Minimize2, Check } from 'lucide-react';
-import { extractYouTubeId, sendYouTubeCommand, sendYouTubeListening, buildYouTubeEmbedUrl } from './utils/mediaUrlParser';
+import { extractYouTubeId, extractGoogleDriveId, sendYouTubeCommand, sendYouTubeListening, buildYouTubeEmbedUrl } from './utils/mediaUrlParser';
+import { buildDriveSharedImageUrl, buildDriveSharedPreviewUrl, buildDriveStreamUrl } from './utils/googleDrive';
 
 function resolveCuratedBg(bgId?: string, interests?: UserInterest[], fallbackCozy = false): BackgroundItem {
   if (bgId) {
@@ -119,6 +122,7 @@ function AppContent() {
     addJournalEntry,
     updateCountdownNotes,
     recordStudySession,
+    driveAccessToken,
   } = useAuth();
 
   // Preferences from currentUser
@@ -158,6 +162,136 @@ function AppContent() {
   const activeBackground = isPomodoroMode ? pomodoroBg : countdownBg;
   const activeCustomUrl = isPomodoroMode ? pomodoroCustomUrl : countdownCustomUrl;
   const [hasVideoError, setHasVideoError] = useState(false);
+
+  // Separate Multi-Background Loop Playlists (Countdown vs Pomodoro)
+  const [countdownPlaylist, setCountdownPlaylist] = useState<BackgroundPlaylistConfig>(() => ({
+    ...DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
+    ...(preferences?.bgPlaylist || {}),
+  }));
+  const [countdownPlaylistIndex, setCountdownPlaylistIndex] = useState<number>(
+    preferences?.bgPlaylistIndex ?? 0
+  );
+  const [pomodoroPlaylist, setPomodoroPlaylist] = useState<BackgroundPlaylistConfig>(() => ({
+    ...DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
+    ...(preferences?.pomodoroBgPlaylist || {}),
+  }));
+  const [pomodoroPlaylistIndex, setPomodoroPlaylistIndex] = useState<number>(
+    preferences?.pomodoroBgPlaylistIndex ?? 0
+  );
+
+  const countdownPlaylistRef = useRef(countdownPlaylist);
+  const pomodoroPlaylistRef = useRef(pomodoroPlaylist);
+  const countdownPlaylistIndexRef = useRef(countdownPlaylistIndex);
+  const pomodoroPlaylistIndexRef = useRef(pomodoroPlaylistIndex);
+
+  useEffect(() => {
+    countdownPlaylistRef.current = countdownPlaylist;
+    countdownPlaylistIndexRef.current = countdownPlaylistIndex;
+    pomodoroPlaylistRef.current = pomodoroPlaylist;
+    pomodoroPlaylistIndexRef.current = pomodoroPlaylistIndex;
+  }, [countdownPlaylist, countdownPlaylistIndex, pomodoroPlaylist, pomodoroPlaylistIndex]);
+
+  useEffect(() => {
+    if (preferences?.bgPlaylist) {
+      setCountdownPlaylist({ ...DEFAULT_BACKGROUND_PLAYLIST_CONFIG, ...preferences.bgPlaylist });
+    }
+  }, [preferences?.bgPlaylist]);
+
+  useEffect(() => {
+    if (typeof preferences?.bgPlaylistIndex === 'number') {
+      setCountdownPlaylistIndex(preferences.bgPlaylistIndex);
+    }
+  }, [preferences?.bgPlaylistIndex]);
+
+  useEffect(() => {
+    if (preferences?.pomodoroBgPlaylist) {
+      setPomodoroPlaylist({ ...DEFAULT_BACKGROUND_PLAYLIST_CONFIG, ...preferences.pomodoroBgPlaylist });
+    }
+  }, [preferences?.pomodoroBgPlaylist]);
+
+  useEffect(() => {
+    if (typeof preferences?.pomodoroBgPlaylistIndex === 'number') {
+      setPomodoroPlaylistIndex(preferences.pomodoroBgPlaylistIndex);
+    }
+  }, [preferences?.pomodoroBgPlaylistIndex]);
+
+  const activePlaylist = isPomodoroMode ? pomodoroPlaylist : countdownPlaylist;
+  const activePlaylistRawIndex = isPomodoroMode ? pomodoroPlaylistIndex : countdownPlaylistIndex;
+  const activePlaylistIndex =
+    activePlaylist.items.length > 0 ? activePlaylistRawIndex % activePlaylist.items.length : 0;
+  const isPlaylistLooping = Boolean(activePlaylist.enabled && activePlaylist.items.length > 0);
+  const activePlaylistItem = isPlaylistLooping ? activePlaylist.items[activePlaylistIndex] : null;
+
+  const handleUpdatePlaylist = useCallback(
+    (next: BackgroundPlaylistConfig, nextIndex?: number) => {
+      const isPomo = appModeRef.current === 'pomodoro';
+      setHasVideoError(false);
+      if (isPomo) {
+        pomodoroPlaylistRef.current = next;
+        setPomodoroPlaylist(next);
+        if (nextIndex !== undefined) {
+          pomodoroPlaylistIndexRef.current = nextIndex;
+          setPomodoroPlaylistIndex(nextIndex);
+          updatePreferences({ pomodoroBgPlaylist: next, pomodoroBgPlaylistIndex: nextIndex });
+        } else {
+          updatePreferences({ pomodoroBgPlaylist: next });
+        }
+      } else {
+        countdownPlaylistRef.current = next;
+        setCountdownPlaylist(next);
+        if (nextIndex !== undefined) {
+          countdownPlaylistIndexRef.current = nextIndex;
+          setCountdownPlaylistIndex(nextIndex);
+          updatePreferences({ bgPlaylist: next, bgPlaylistIndex: nextIndex });
+        } else {
+          updatePreferences({ bgPlaylist: next });
+        }
+      }
+    },
+    [updatePreferences]
+  );
+
+  const handleJumpPlaylistIndex = useCallback(
+    (index: number) => {
+      const isPomo = appModeRef.current === 'pomodoro';
+      const currentPl = isPomo ? pomodoroPlaylistRef.current : countdownPlaylistRef.current;
+      const safeIdx = currentPl.items.length > 0 ? Math.max(0, index % currentPl.items.length) : 0;
+      const enabledPl = { ...currentPl, enabled: true };
+      handleUpdatePlaylist(enabledPl, safeIdx);
+    },
+    [handleUpdatePlaylist]
+  );
+
+  const advancePlaylist = useCallback(
+    (delta: 1 | -1 = 1) => {
+      const isPomo = appModeRef.current === 'pomodoro';
+      const pl = isPomo ? pomodoroPlaylistRef.current : countdownPlaylistRef.current;
+      const len = pl.items.length;
+      if (len <= 1) return;
+      const curIdx = (isPomo ? pomodoroPlaylistIndexRef.current : countdownPlaylistIndexRef.current) % len;
+      let nextIdx = (curIdx + delta + len) % len;
+      if (pl.shuffle && delta === 1) {
+        let rand = curIdx;
+        let guard = 0;
+        while (rand === curIdx && guard < 8) {
+          rand = Math.floor(Math.random() * len);
+          guard++;
+        }
+        nextIdx = rand;
+      }
+      setHasVideoError(false);
+      if (isPomo) {
+        pomodoroPlaylistIndexRef.current = nextIdx;
+        setPomodoroPlaylistIndex(nextIdx);
+        updatePreferences({ pomodoroBgPlaylistIndex: nextIdx });
+      } else {
+        countdownPlaylistIndexRef.current = nextIdx;
+        setCountdownPlaylistIndex(nextIdx);
+        updatePreferences({ bgPlaylistIndex: nextIdx });
+      }
+    },
+    [updatePreferences]
+  );
 
   // Separate Channel 1: Clock Ticking Sound (Countdown vs Pomodoro)
   const [countdownClockVolume, setCountdownClockVolume] = useState<number>(preferences?.volume ?? 0.6);
@@ -591,7 +725,7 @@ function AppContent() {
 
   // Modals & UI States
   const [isBackgroundModalOpen, setIsBackgroundModalOpen] = useState(false);
-  const [backgroundModalTab, setBackgroundModalTab] = useState<'daily' | 'curated' | 'custom' | 'web'>('curated');
+  const [backgroundModalTab, setBackgroundModalTab] = useState<BackgroundTabType>('curated');
   const [isCollectionsVaultOpen, setIsCollectionsVaultOpen] = useState(false);
   const [isVisualJournalOpen, setIsVisualJournalOpen] = useState(false);
   const [isInterestModalOpen, setIsInterestModalOpen] = useState(false);
@@ -601,7 +735,7 @@ function AppContent() {
   const [isHeaderMoreOpen, setIsHeaderMoreOpen] = useState(false);
   const [isPomodoroPopoverOpen, setIsPomodoroPopoverOpen] = useState(false);
 
-  const handleOpenBackgrounds = (tab: 'daily' | 'curated' | 'custom' | 'web' = 'curated') => {
+  const handleOpenBackgrounds = (tab: BackgroundTabType = 'curated') => {
     setBackgroundModalTab(tab);
     setIsBackgroundModalOpen(true);
     soundEngine.playTransitionWhoosh();
@@ -1012,45 +1146,144 @@ function AppContent() {
   const activeCustomMediaIsYouTube = isPomodoroMode ? preferences?.pomodoroCustomMediaIsYouTube : preferences?.activeCustomMediaIsYouTube;
   const activeCustomMediaYouTubeId = isPomodoroMode ? preferences?.pomodoroCustomMediaYouTubeId : preferences?.activeCustomMediaYouTubeId;
 
-  // Background Media Detection (YouTube vs Video vs Motion Artwork vs Still Image)
-  const isCurrentBgYouTube = Boolean(
-    (activeCustomUrl && (
-      activeCustomMediaIsYouTube ||
-      extractYouTubeId(activeCustomUrl) !== null ||
-      currentUser?.preferences?.customImages?.find(
+  const playlistCuratedBg = activePlaylistItem?.curatedId
+    ? CURATED_BACKGROUNDS.find(b => b.id === activePlaylistItem.curatedId)
+    : undefined;
+  const playlistCustomImg = activePlaylistItem?.customMediaId
+    ? currentUser?.preferences?.customImages?.find(i => i.id === activePlaylistItem.customMediaId)
+    : undefined;
+  const singleMatchedCustomImg = activeCustomUrl
+    ? currentUser?.preferences?.customImages?.find(
         i => i.url === activeCustomUrl || i.id === activeCustomImageId
-      )?.isYouTube
-    )) ||
-    (!activeCustomUrl && activeBackground?.isYouTube)
+      )
+    : undefined;
+
+  const effectiveMediaUrl = useMemo(() => {
+    if (!activePlaylistItem) {
+      if (!activeCustomUrl) return undefined;
+      const driveId = singleMatchedCustomImg?.driveFileId || extractGoogleDriveId(activeCustomUrl);
+      if (driveId) {
+        if (driveAccessToken) {
+          return buildDriveStreamUrl(
+            driveId,
+            singleMatchedCustomImg?.driveMimeType ||
+              (activeCustomMediaIsVideo ? 'video/mp4' : 'image/jpeg')
+          );
+        }
+        if (activeCustomUrl.startsWith('/api/gdrive-stream') || activeCustomUrl.includes('drive.google.com')) {
+          return activeCustomMediaIsVideo
+            ? buildDriveSharedPreviewUrl(driveId)
+            : buildDriveSharedImageUrl(driveId);
+        }
+      }
+      return activeCustomUrl;
+    }
+
+    if (playlistCuratedBg) {
+      return playlistCuratedBg.videoUrl || playlistCuratedBg.imageUrl;
+    }
+
+    const rawUrl = playlistCustomImg?.url || activePlaylistItem.url;
+    if (activePlaylistItem.isGoogleDrive && activePlaylistItem.driveFileId) {
+      if (driveAccessToken) {
+        return buildDriveStreamUrl(
+          activePlaylistItem.driveFileId,
+          activePlaylistItem.driveMimeType ||
+            (activePlaylistItem.isVideo ? 'video/mp4' : 'image/jpeg')
+        );
+      }
+      return activePlaylistItem.isVideo
+        ? buildDriveSharedPreviewUrl(activePlaylistItem.driveFileId)
+        : buildDriveSharedImageUrl(activePlaylistItem.driveFileId);
+    }
+    return rawUrl;
+  }, [
+    activePlaylistItem,
+    activeCustomUrl,
+    activeCustomMediaIsVideo,
+    singleMatchedCustomImg,
+    playlistCuratedBg,
+    playlistCustomImg,
+    driveAccessToken,
+  ]);
+
+  // Unified Background Media Detection (Playlist Slide OR Single Mode Wallpaper)
+  const isCurrentBgYouTube = activePlaylistItem
+    ? Boolean(
+        activePlaylistItem.isYouTube ||
+        playlistCuratedBg?.isYouTube ||
+        (effectiveMediaUrl && extractYouTubeId(effectiveMediaUrl))
+      )
+    : Boolean(
+        (effectiveMediaUrl && (
+          activeCustomMediaIsYouTube ||
+          extractYouTubeId(effectiveMediaUrl) !== null ||
+          singleMatchedCustomImg?.isYouTube
+        )) ||
+        (!effectiveMediaUrl && activeBackground?.isYouTube)
+      );
+
+  const currentBgYouTubeId = activePlaylistItem
+    ? (activePlaylistItem.youTubeId ||
+       playlistCuratedBg?.youTubeId ||
+       (effectiveMediaUrl && extractYouTubeId(effectiveMediaUrl)) ||
+       '')
+    : (effectiveMediaUrl && (activeCustomMediaYouTubeId || extractYouTubeId(effectiveMediaUrl))) ||
+      (!effectiveMediaUrl && activeBackground?.youTubeId) ||
+      '';
+
+  const isCurrentBgDriveEmbed = Boolean(
+    effectiveMediaUrl &&
+    effectiveMediaUrl.includes('drive.google.com/file/d/') &&
+    effectiveMediaUrl.includes('/preview')
   );
 
-  const currentBgYouTubeId =
-    (activeCustomUrl && (activeCustomMediaYouTubeId || extractYouTubeId(activeCustomUrl))) ||
-    (!activeCustomUrl && activeBackground?.youTubeId) ||
-    '';
+  const isCurrentBgVideo =
+    isCurrentBgYouTube ||
+    isCurrentBgDriveEmbed ||
+    (activePlaylistItem
+      ? Boolean(
+          activePlaylistItem.isVideo ||
+          playlistCuratedBg?.isVideo ||
+          playlistCuratedBg?.videoUrl ||
+          effectiveMediaUrl?.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i) ||
+          (effectiveMediaUrl?.startsWith('/api/gdrive-stream') &&
+            (activePlaylistItem.isVideo || activePlaylistItem.driveMimeType?.startsWith('video/')))
+        )
+      : Boolean(
+          (effectiveMediaUrl && (
+            effectiveMediaUrl.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i) ||
+            activeCustomMediaIsVideo ||
+            singleMatchedCustomImg?.isVideo ||
+            (effectiveMediaUrl.startsWith('/api/gdrive-stream') && activeCustomMediaIsVideo)
+          )) ||
+          (!effectiveMediaUrl &&
+            (activeBackground?.isVideo ||
+              Boolean(activeBackground?.videoUrl) ||
+              (!isPomodoroMode && preferences?.bgMotionEnabled)))
+        ));
 
-  const isCurrentBgVideo = isCurrentBgYouTube || Boolean(
-    (activeCustomUrl && (
-      activeCustomUrl.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i) ||
-      activeCustomMediaIsVideo ||
-      currentUser?.preferences?.customImages?.find(
-        i => i.url === activeCustomUrl || i.id === activeCustomImageId
-      )?.isVideo
-    )) ||
-    (!activeCustomUrl && (activeBackground?.isVideo || Boolean(activeBackground?.videoUrl) || (!isPomodoroMode && preferences?.bgMotionEnabled)))
-  );
+  const currentBgVideoUrl =
+    !isCurrentBgYouTube && !isCurrentBgDriveEmbed && isCurrentBgVideo
+      ? activePlaylistItem
+        ? playlistCuratedBg?.videoUrl || effectiveMediaUrl
+        : effectiveMediaUrl ||
+          (activeBackground?.isVideo && activeBackground?.videoUrl ? activeBackground.videoUrl : undefined)
+      : undefined;
 
-  const currentBgVideoUrl = activeCustomUrl && (
-    activeCustomUrl.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i) ||
-    activeCustomMediaIsVideo ||
-    currentUser?.preferences?.customImages?.find(i => i.url === activeCustomUrl || i.id === activeCustomImageId)?.isVideo
-  )
-    ? activeCustomUrl
-    : (!activeCustomUrl && activeBackground?.isVideo && activeBackground?.videoUrl ? activeBackground.videoUrl : undefined);
-
-  const currentBgMedia = activeCustomUrl && !activeCustomUrl.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i)
-    ? activeCustomUrl
-    : (activeBackground?.imageUrl || CURATED_BACKGROUNDS[0].imageUrl);
+  const currentBgMedia = activePlaylistItem
+    ? (!isCurrentBgVideo && effectiveMediaUrl
+        ? effectiveMediaUrl
+        : activePlaylistItem.thumbnailUrl ||
+          playlistCuratedBg?.imageUrl ||
+          playlistCustomImg?.thumbnailDataUrl ||
+          activeBackground?.imageUrl ||
+          CURATED_BACKGROUNDS[0].imageUrl)
+    : !isCurrentBgVideo && effectiveMediaUrl
+    ? effectiveMediaUrl
+    : singleMatchedCustomImg?.thumbnailDataUrl ||
+      activeBackground?.imageUrl ||
+      CURATED_BACKGROUNDS[0].imageUrl;
 
   // Background Video & YouTube Control Handlers (per mode)
   const handleToggleBgVideoPlay = () => {
@@ -1212,6 +1445,10 @@ function AppContent() {
         }
 
         if (isBgSource && isCurrentBgYouTube && bgYouTubeIframeRef.current) {
+          if (data?.info?.playerState === 0 && isPlaylistLooping && activePlaylist.items.length > 1) {
+            advancePlaylist(1);
+            return;
+          }
           if (isBgVideoPlaying) {
             sendYouTubeCommand(bgYouTubeIframeRef.current, 'playVideo');
           } else {
@@ -1230,7 +1467,7 @@ function AppContent() {
 
     window.addEventListener('message', handleYouTubeMessage);
     return () => window.removeEventListener('message', handleYouTubeMessage);
-  }, [currentTrack.isYouTube, isCurrentBgYouTube, isBgVideoPlaying, isBgVideoMuted, bgVideoVolume, bgVideoSpeed, syncMusicYouTubePlayer, showToast]);
+  }, [currentTrack.isYouTube, isCurrentBgYouTube, isBgVideoPlaying, isBgVideoMuted, bgVideoVolume, bgVideoSpeed, syncMusicYouTubePlayer, showToast, isPlaylistLooping, activePlaylist.items.length, advancePlaylist]);
 
   const handleSelectCuratedBackground = (bg: BackgroundItem, asMotion?: boolean) => {
     setHasVideoError(false);
@@ -1323,9 +1560,57 @@ function AppContent() {
     showToast(`✓ Countdown wallpaper: ${mediaMeta?.name || matched?.name || 'Custom Media'}`);
   };
 
-  // Compute Adaptive Theme cleanly from the active mode's own preset & custom settings
-  const backgroundPalette = activeCustomUrl ? undefined : activeBackground?.palette;
+  // Compute Adaptive Theme cleanly from active playlist slide OR active mode preset & custom settings
+  const backgroundPalette = activePlaylistItem
+    ? playlistCuratedBg?.palette
+    : activeCustomUrl
+    ? undefined
+    : activeBackground?.palette;
   const adaptedTheme = getAdaptedTheme(activeClockPreset, backgroundPalette, activeCustomSettings);
+
+  // Multi-Background Playlist Slideshow & Video Clip Cap Timer
+  useEffect(() => {
+    if (!isPlaylistLooping || activePlaylist.items.length <= 1 || !isBgVideoPlaying) return;
+    const currentItem = activePlaylistItem;
+    if (!currentItem) return;
+
+    const isDirectVideo =
+      isCurrentBgVideo &&
+      !isCurrentBgYouTube &&
+      !isCurrentBgDriveEmbed &&
+      Boolean(currentBgVideoUrl) &&
+      !hasVideoError;
+
+    // Wait for HTML5 <video onEnded> unless a clip duration cap is configured
+    if (isDirectVideo && (activePlaylist.maxVideoDurationSec || 0) <= 0) {
+      return;
+    }
+
+    const durationSec = isCurrentBgVideo
+      ? activePlaylist.maxVideoDurationSec > 0
+        ? activePlaylist.maxVideoDurationSec
+        : Math.max(activePlaylist.photoDurationSec || 30, 60)
+      : currentItem.durationSec || activePlaylist.photoDurationSec || 30;
+
+    const timer = window.setTimeout(() => {
+      advancePlaylist(1);
+    }, Math.max(3, durationSec) * 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    isPlaylistLooping,
+    activePlaylist.items.length,
+    activePlaylist.photoDurationSec,
+    activePlaylist.maxVideoDurationSec,
+    activePlaylistItem,
+    isBgVideoPlaying,
+    isCurrentBgVideo,
+    isCurrentBgYouTube,
+    isCurrentBgDriveEmbed,
+    currentBgVideoUrl,
+    hasVideoError,
+    advancePlaylist,
+  ]);
 
   // Study Actions & Helpers
   const handleToggleGoalComplete = useCallback(
@@ -1539,18 +1824,31 @@ function AppContent() {
         }}
       />
 
-      {/* Direct Video Loop Layer (HTML5 Video Element) */}
-      {isCurrentBgVideo && !isCurrentBgYouTube && currentBgVideoUrl && !hasVideoError && (
+      {/* Direct Video Loop Layer (HTML5 Video Element & Chunked Google Drive Streams) */}
+      {isCurrentBgVideo && !isCurrentBgYouTube && !isCurrentBgDriveEmbed && currentBgVideoUrl && !hasVideoError && (
         <video
           ref={bgVideoRef}
           key={`bg-video-${currentBgVideoUrl}`}
           src={currentBgVideoUrl}
           autoPlay
-          loop
+          loop={!(isPlaylistLooping && activePlaylist.items.length > 1)}
           muted={isBgVideoMuted}
           playsInline
           className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none transition-opacity duration-700 motion-reduce:transition-none"
-          onError={() => setHasVideoError(true)}
+          onEnded={() => {
+            if (isPlaylistLooping && activePlaylist.items.length > 1) {
+              advancePlaylist(1);
+            }
+          }}
+          onError={() => {
+            setHasVideoError(true);
+            if (currentBgVideoUrl.startsWith('/api/gdrive-stream')) {
+              showToast('Google Drive stream unavailable or expired — reconnect in Artworks > Google Drive');
+            }
+            if (isPlaylistLooping && activePlaylist.items.length > 1) {
+              window.setTimeout(() => advancePlaylist(1), 1500);
+            }
+          }}
           onLoadedMetadata={(e) => {
             const vid = e.currentTarget;
             vid.volume = isBgVideoMuted ? 0 : bgVideoVolume;
@@ -1564,6 +1862,20 @@ function AppContent() {
         />
       )}
 
+      {/* Google Drive Shared Preview Fallback Iframe Layer */}
+      {isCurrentBgDriveEmbed && effectiveMediaUrl && (
+        <div className="absolute inset-0 w-full h-full overflow-hidden select-none pointer-events-none transition-opacity duration-700 motion-reduce:transition-none">
+          <iframe
+            key={`gdrive-embed-${effectiveMediaUrl}`}
+            src={effectiveMediaUrl}
+            title="Google Drive Ambient Background"
+            allow="autoplay; fullscreen"
+            referrerPolicy="strict-origin-when-cross-origin"
+            className="absolute -top-[8%] -left-[8%] w-[116%] h-[116%] border-none pointer-events-none"
+          />
+        </div>
+      )}
+
       {/* YouTube 4K Ambient Stream Layer */}
       {isCurrentBgYouTube && currentBgYouTubeId && (
         <div className="absolute inset-0 w-full h-full overflow-hidden select-none pointer-events-none transition-opacity duration-700 motion-reduce:transition-none">
@@ -1574,7 +1886,7 @@ function AppContent() {
               autoplay: isBgVideoPlaying,
               mute: isBgVideoMuted,
               controls: false,
-              loop: true,
+              loop: !(isPlaylistLooping && activePlaylist.items.length > 1),
             })}
             title="Ambient Motion Background"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -1758,14 +2070,17 @@ function AppContent() {
         )}
       </main>
 
-      {/* 5. Peripheral Bottom-Left Background Motion Controls */}
-      {isCurrentBgVideo && (
+      {/* 5. Peripheral Bottom-Left Background Motion & Loop Controls */}
+      {(isCurrentBgVideo || (isPlaylistLooping && activePlaylist.items.length > 1)) && (
         <BackgroundVideoControls
           title={
-            activeCustomUrl
+            activePlaylistItem
+              ? activePlaylistItem.title
+              : activeCustomUrl
               ? (currentUser?.preferences?.customImages?.find(i => i.url === activeCustomUrl)?.name || 'Custom Motion Background')
               : (activeBackground?.title || 'Ambient Wallpaper')
           }
+          isVideoMedia={isCurrentBgVideo}
           isPlaying={isBgVideoPlaying}
           onTogglePlay={handleToggleBgVideoPlay}
           isMuted={isBgVideoMuted}
@@ -1774,6 +2089,12 @@ function AppContent() {
           onVolumeChange={handleBgVideoVolumeChange}
           speed={bgVideoSpeed}
           onSpeedChange={handleBgVideoSpeedChange}
+          hasPlaylist={isPlaylistLooping}
+          playlistIndex={activePlaylistIndex}
+          playlistCount={activePlaylist.items.length}
+          onPlaylistPrev={() => advancePlaylist(-1)}
+          onPlaylistNext={() => advancePlaylist(1)}
+          onOpenPlaylistModal={() => handleOpenBackgrounds('playlist')}
           isHudVisible={effectiveHudVisible}
           onHudHoverChange={handleHudHoverChange}
         />
@@ -1785,7 +2106,7 @@ function AppContent() {
           onMouseEnter={() => handleHudHoverChange(true)}
           onMouseLeave={() => handleHudHoverChange(false)}
           className={`fixed left-3 sm:left-4 z-40 transition-all duration-500 motion-reduce:transition-none ${
-            isCurrentBgVideo
+            isCurrentBgVideo || (isPlaylistLooping && activePlaylist.items.length > 1)
               ? 'bottom-[8.5rem] sm:bottom-[4.75rem]'
               : 'bottom-[4.75rem] sm:bottom-4'
           } ${
@@ -1891,7 +2212,7 @@ function AppContent() {
       {/* 9. First-Interaction Audio Unlock Toast */}
       {!hasInteractedAudio && effectiveHudVisible && (
         <AudioUnlockBanner
-          liftForCenterDock={isPomodoroMode}
+          liftForCenterDock={isPomodoroMode || isCurrentBgVideo || (isPlaylistLooping && activePlaylist.items.length > 1)}
           onDismiss={() => {
             setHasInteractedAudio(true);
             handleSetClockMuted(true);
@@ -1936,6 +2257,10 @@ function AppContent() {
         activeCustomUrl={activeCustomUrl}
         setActiveCustomUrl={handleSelectCustomUrl}
         activeCountdown={activeCountdown}
+        playlist={activePlaylist}
+        playlistIndex={activePlaylistIndex}
+        onUpdatePlaylist={handleUpdatePlaylist}
+        onJumpPlaylistIndex={handleJumpPlaylistIndex}
       />
 
       <InterestModal

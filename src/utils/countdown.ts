@@ -461,3 +461,44 @@ export function formatMinutesCompact(totalMinutes: number): string {
   if (m === 0) return `${h}h`;
   return `${h}h ${m}m`;
 }
+
+export type BackgroundPlaylistSourceType =
+  | 'curated'
+  | 'custom'
+  | 'gdrive'
+  | 'youtube'
+  | 'video'
+  | 'image';
+
+export interface BackgroundPlaylistItem {
+  id: string;
+  title: string;
+  url: string;
+  thumbnailUrl?: string;
+  sourceType: BackgroundPlaylistSourceType;
+  curatedId?: string;
+  customMediaId?: string;
+  driveFileId?: string;
+  driveMimeType?: string;
+  isVideo?: boolean;
+  isYouTube?: boolean;
+  youTubeId?: string;
+  isGoogleDrive?: boolean;
+  durationSec?: number; // Custom photo/clip duration override
+}
+
+export interface BackgroundPlaylistConfig {
+  enabled: boolean;
+  shuffle: boolean;
+  photoDurationSec: number; // Default 30s per photo
+  maxVideoDurationSec: number; // 0 = play full video until ended, >0 = advance after max seconds
+  items: BackgroundPlaylistItem[];
+}
+
+export const DEFAULT_BACKGROUND_PLAYLIST_CONFIG: BackgroundPlaylistConfig = {
+  enabled: false,
+  shuffle: false,
+  photoDurationSec: 30,
+  maxVideoDurationSec: 0,
+  items: [],
+};

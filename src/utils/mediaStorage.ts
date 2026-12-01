@@ -182,12 +182,65 @@ export async function getImageBlobUrl(key: string): Promise<string | null> {
 }
 
 /**
- * Removes a media blob from IndexedDB
+ * Stores a native FileSystemFileHandle (Chrome/Edge File System Access API) for huge (>250MB) local videos without copying gigabytes
+ */
+export async function storeFileHandle(id: string, handle: unknown): Promise<string> {
+  const key = `file_handle_${id}`;
+  await idbSet(key, handle);
+  return key;
+}
+
+/**
+ * Attempts to resolve a stored FileSystemFileHandle into a live object URL
+ */
+export async function getFileHandleUrl(idOrKey: string): Promise<string | null> {
+  try {
+    const key = idOrKey.startsWith('file_handle_') ? idOrKey : `file_handle_${idOrKey}`;
+    const handle = await get<{
+      queryPermission?: (opts: { mode: 'read' }) => Promise<'granted' | 'denied' | 'prompt'>;
+      getFile?: () => Promise<File>;
+    }>(key);
+    if (!handle?.getFile) return null;
+    if (handle.queryPermission) {
+      const perm = await handle.queryPermission({ mode: 'read' });
+      if (perm !== 'granted') return null;
+    }
+    const file = await handle.getFile();
+    return URL.createObjectURL(file);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prompts permission if needed and re-links an existing stored FileSystemFileHandle
+ */
+export async function requestFileHandleUrl(id: string): Promise<string | null> {
+  try {
+    const handle = await get<{
+      requestPermission?: (opts: { mode: 'read' }) => Promise<'granted' | 'denied' | 'prompt'>;
+      getFile?: () => Promise<File>;
+    }>(`file_handle_${id}`);
+    if (!handle?.getFile) return null;
+    if (handle.requestPermission) {
+      const perm = await handle.requestPermission({ mode: 'read' });
+      if (perm !== 'granted') return null;
+    }
+    const file = await handle.getFile();
+    return URL.createObjectURL(file);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes a media blob or file handle from IndexedDB
  */
 export async function deleteMediaBlob(id: string): Promise<void> {
   try {
     await idbDel(`media_blob_${id}`);
     await idbDel(`img_blob_${id}`);
+    await idbDel(`file_handle_${id}`);
   } catch (e) {
     console.warn('Failed to delete media blob from IndexedDB for id:', id, e);
   }
@@ -205,9 +258,24 @@ export async function restoreImagesFromStorage(images: UserCustomImage[]): Promi
 
   const restored = await Promise.all(
     images.map(async (img) => {
-      // If it's a web URL (http:// or https://), it's already live
-      if (img.url && (img.url.startsWith('http://') || img.url.startsWith('https://'))) {
+      // Google Drive /api/gdrive-stream or web URLs remain directly addressable
+      if (
+        img.url &&
+        (img.url.startsWith('http://') ||
+          img.url.startsWith('https://') ||
+          img.url.startsWith('/api/gdrive-stream'))
+      ) {
         return img;
+      }
+
+      if (img.hasFileHandle) {
+        const handleUrl = await getFileHandleUrl(img.id);
+        if (handleUrl) {
+          return {
+            ...img,
+            url: handleUrl,
+          };
+        }
       }
 
       // Check IndexedDB for the local blob using storageKey or id
@@ -274,6 +342,28 @@ export function sanitizeProfileForFirestore(profile: UserProfile): UserProfile {
      sanitized.preferences.pomodoroCustomImageUrl.startsWith('blob:'))
   ) {
     sanitized.preferences.pomodoroCustomImageUrl = sanitized.preferences.pomodoroCustomImageId || '';
+  }
+
+  const sanitizePlaylist = (pl: typeof sanitized.preferences.bgPlaylist) => {
+    if (!pl?.items) return pl;
+    return {
+      ...pl,
+      items: pl.items.map((item) => ({
+        ...item,
+        url: item.url?.startsWith('blob:') ? (item.thumbnailUrl || '') : item.url,
+        thumbnailUrl:
+          item.thumbnailUrl && item.thumbnailUrl.startsWith('data:') && item.thumbnailUrl.length > 30000
+            ? ''
+            : item.thumbnailUrl,
+      })),
+    };
+  };
+
+  if (sanitized.preferences?.bgPlaylist) {
+    sanitized.preferences.bgPlaylist = sanitizePlaylist(sanitized.preferences.bgPlaylist);
+  }
+  if (sanitized.preferences?.pomodoroBgPlaylist) {
+    sanitized.preferences.pomodoroBgPlaylist = sanitizePlaylist(sanitized.preferences.pomodoroBgPlaylist);
   }
 
   return sanitized;

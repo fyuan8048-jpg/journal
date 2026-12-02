@@ -24,6 +24,12 @@ import { CURATED_BACKGROUNDS, getDailyBackground, type BackgroundItem, type User
 import { CLOCK_PRESETS, getAdaptedTheme, type ClockStylePreset } from './utils/themeAdapter';
 import { soundEngine, type SoundEffectType, type MusicTrack, BUILTIN_MUSIC_TRACKS } from './audio/soundEngine';
 import {
+  applyMediaSpeedAndPitch,
+  isNonCorsUrl,
+  isSameOriginOrBlobUrl,
+  snapYouTubePlaybackRate,
+} from './audio/audioFxProcessor';
+import {
   DEFAULT_COUNTDOWN_EVENTS,
   type CountdownEvent,
   DEFAULT_CLOCK_CUSTOM_SETTINGS,
@@ -33,10 +39,12 @@ import {
   type PomodoroSettings,
   type AmbientMixState,
   type BackgroundPlaylistConfig,
+  type AudioFxSettings,
   DEFAULT_POMODORO_SETTINGS,
   DEFAULT_AMBIENT_MIX,
   DEFAULT_STUDY_STATS,
   DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
+  normalizeAudioFx,
 } from './utils/countdown';
 import { usePomodoro, type CompletedFocusSessionInfo } from './hooks/usePomodoro';
 import { Eye, Minimize2, Check } from 'lucide-react';
@@ -358,15 +366,25 @@ function AppContent() {
     }
   }, []);
 
+  const [countdownMusicFx, setCountdownMusicFx] = useState<AudioFxSettings>(() =>
+    normalizeAudioFx(preferences?.musicFx)
+  );
+  const [pomodoroMusicFx, setPomodoroMusicFx] = useState<AudioFxSettings>(() =>
+    normalizeAudioFx(preferences?.pomodoroMusicFx)
+  );
+  const musicFx = isPomodoroMode ? pomodoroMusicFx : countdownMusicFx;
+
   const [hasInteractedAudio, setHasInteractedAudio] = useState(false);
 
   const isMusicPlayingRef = useRef(isMusicPlaying);
   const isMusicMutedRef = useRef(isMusicMuted);
   const musicVolumeRef = useRef(musicVolume);
+  const musicFxRef = useRef(musicFx);
   const musicYouTubeReadyRef = useRef(false);
   isMusicPlayingRef.current = isMusicPlaying;
   isMusicMutedRef.current = isMusicMuted;
   musicVolumeRef.current = musicVolume;
+  musicFxRef.current = musicFx;
 
   const resolvedYouTubeMusicId = useMemo(() => {
     if (!currentTrack.isYouTube || !currentTrack.youTubeId) return '';
@@ -387,6 +405,7 @@ function AppContent() {
       } else {
         sendYouTubeCommand(iframe, 'mute');
       }
+      sendYouTubeCommand(iframe, 'setPlaybackRate', [snapYouTubePlaybackRate(musicFxRef.current.speed)]);
       sendYouTubeCommand(iframe, 'playVideo');
     } else {
       sendYouTubeCommand(iframe, 'pauseVideo');
@@ -413,17 +432,23 @@ function AppContent() {
   const [countdownBgVideoVolume, setCountdownBgVideoVolume] = useState<number>(preferences?.bgVideoVolume ?? 0.7);
   const [countdownIsBgVideoMuted, setCountdownIsBgVideoMuted] = useState<boolean>(preferences?.bgVideoMuted ?? true);
   const [countdownIsBgVideoPlaying, setCountdownIsBgVideoPlaying] = useState<boolean>(preferences?.bgVideoPlaying ?? true);
-  const [countdownBgVideoSpeed, setCountdownBgVideoSpeed] = useState<number>(preferences?.bgVideoSpeed ?? 1.0);
+  const [countdownBgVideoFx, setCountdownBgVideoFx] = useState<AudioFxSettings>(() =>
+    normalizeAudioFx(preferences?.bgVideoFx, preferences?.bgVideoSpeed)
+  );
 
   const [pomodoroBgVideoVolume, setPomodoroBgVideoVolume] = useState<number>(preferences?.pomodoroBgVideoVolume ?? 0.7);
   const [pomodoroIsBgVideoMuted, setPomodoroIsBgVideoMuted] = useState<boolean>(preferences?.pomodoroBgVideoMuted ?? true);
   const [pomodoroIsBgVideoPlaying, setPomodoroIsBgVideoPlaying] = useState<boolean>(preferences?.pomodoroBgVideoPlaying ?? true);
-  const [pomodoroBgVideoSpeed, setPomodoroBgVideoSpeed] = useState<number>(preferences?.pomodoroBgVideoSpeed ?? 1.0);
+  const [pomodoroBgVideoFx, setPomodoroBgVideoFx] = useState<AudioFxSettings>(() =>
+    normalizeAudioFx(preferences?.pomodoroBgVideoFx, preferences?.pomodoroBgVideoSpeed)
+  );
 
   const bgVideoVolume = isPomodoroMode ? pomodoroBgVideoVolume : countdownBgVideoVolume;
   const isBgVideoMuted = isPomodoroMode ? pomodoroIsBgVideoMuted : countdownIsBgVideoMuted;
   const isBgVideoPlaying = isPomodoroMode ? pomodoroIsBgVideoPlaying : countdownIsBgVideoPlaying;
-  const bgVideoSpeed = isPomodoroMode ? pomodoroBgVideoSpeed : countdownBgVideoSpeed;
+  const bgVideoFx = isPomodoroMode ? pomodoroBgVideoFx : countdownBgVideoFx;
+  const bgVideoSpeed = bgVideoFx.speed;
+  const [bgVideoCorsRetryNonce, setBgVideoCorsRetryNonce] = useState(0);
 
   const bgVideoRef = useRef<HTMLVideoElement>(null);
   const bgYouTubeIframeRef = useRef<HTMLIFrameElement>(null);
@@ -478,6 +503,7 @@ function AppContent() {
     if (preferences?.musicVolume !== undefined) setCountdownMusicVolume(preferences.musicVolume);
     if (preferences?.isMusicMuted !== undefined) setCountdownIsMusicMuted(preferences.isMusicMuted);
     if (preferences?.isMusicPlaying !== undefined) setCountdownIsMusicPlaying(preferences.isMusicPlaying);
+    if (preferences?.musicFx !== undefined) setCountdownMusicFx(normalizeAudioFx(preferences.musicFx));
     if (preferences?.currentMusicTrackId) {
       const resolved = resolveTrackById(
         preferences.currentMusicTrackId,
@@ -489,7 +515,9 @@ function AppContent() {
     if (preferences?.bgVideoVolume !== undefined) setCountdownBgVideoVolume(preferences.bgVideoVolume);
     if (preferences?.bgVideoMuted !== undefined) setCountdownIsBgVideoMuted(preferences.bgVideoMuted);
     if (preferences?.bgVideoPlaying !== undefined) setCountdownIsBgVideoPlaying(preferences.bgVideoPlaying);
-    if (preferences?.bgVideoSpeed !== undefined) setCountdownBgVideoSpeed(preferences.bgVideoSpeed);
+    if (preferences?.bgVideoFx !== undefined || preferences?.bgVideoSpeed !== undefined) {
+      setCountdownBgVideoFx(normalizeAudioFx(preferences?.bgVideoFx, preferences?.bgVideoSpeed));
+    }
   }, [
     preferences?.volume,
     preferences?.isMuted,
@@ -498,6 +526,7 @@ function AppContent() {
     preferences?.musicVolume,
     preferences?.isMusicMuted,
     preferences?.isMusicPlaying,
+    preferences?.musicFx,
     preferences?.currentMusicTrackId,
     preferences?.currentMusicYouTubeId,
     preferences?.customMusicTracks,
@@ -505,6 +534,7 @@ function AppContent() {
     preferences?.bgVideoMuted,
     preferences?.bgVideoPlaying,
     preferences?.bgVideoSpeed,
+    preferences?.bgVideoFx,
   ]);
 
   // Synchronize Pomodoro audio & video preferences when user profile loads from cloud
@@ -516,6 +546,7 @@ function AppContent() {
     if (preferences?.pomodoroMusicVolume !== undefined) setPomodoroMusicVolume(preferences.pomodoroMusicVolume);
     if (preferences?.pomodoroIsMusicMuted !== undefined) setPomodoroIsMusicMuted(preferences.pomodoroIsMusicMuted);
     if (preferences?.pomodoroIsMusicPlaying !== undefined) setPomodoroIsMusicPlaying(preferences.pomodoroIsMusicPlaying);
+    if (preferences?.pomodoroMusicFx !== undefined) setPomodoroMusicFx(normalizeAudioFx(preferences.pomodoroMusicFx));
     if (preferences?.pomodoroMusicTrackId) {
       const resolved = resolveTrackById(
         preferences.pomodoroMusicTrackId,
@@ -528,7 +559,9 @@ function AppContent() {
     if (preferences?.pomodoroBgVideoVolume !== undefined) setPomodoroBgVideoVolume(preferences.pomodoroBgVideoVolume);
     if (preferences?.pomodoroBgVideoMuted !== undefined) setPomodoroIsBgVideoMuted(preferences.pomodoroBgVideoMuted);
     if (preferences?.pomodoroBgVideoPlaying !== undefined) setPomodoroIsBgVideoPlaying(preferences.pomodoroBgVideoPlaying);
-    if (preferences?.pomodoroBgVideoSpeed !== undefined) setPomodoroBgVideoSpeed(preferences.pomodoroBgVideoSpeed);
+    if (preferences?.pomodoroBgVideoFx !== undefined || preferences?.pomodoroBgVideoSpeed !== undefined) {
+      setPomodoroBgVideoFx(normalizeAudioFx(preferences?.pomodoroBgVideoFx, preferences?.pomodoroBgVideoSpeed));
+    }
   }, [
     preferences?.pomodoroClockVolume,
     preferences?.pomodoroClockMuted,
@@ -537,6 +570,7 @@ function AppContent() {
     preferences?.pomodoroMusicVolume,
     preferences?.pomodoroIsMusicMuted,
     preferences?.pomodoroIsMusicPlaying,
+    preferences?.pomodoroMusicFx,
     preferences?.pomodoroMusicTrackId,
     preferences?.pomodoroMusicYouTubeId,
     preferences?.customMusicTracks,
@@ -544,6 +578,7 @@ function AppContent() {
     preferences?.pomodoroBgVideoMuted,
     preferences?.pomodoroBgVideoPlaying,
     preferences?.pomodoroBgVideoSpeed,
+    preferences?.pomodoroBgVideoFx,
   ]);
 
   // Keep soundEngine channels synchronized with whichever mode is active
@@ -553,8 +588,10 @@ function AppContent() {
     soundEngine.setClockMuted(isClockMuted);
     soundEngine.setMusicVolume(musicVolume);
     soundEngine.setMusicMuted(isMusicMuted);
+    soundEngine.setMusicFx(musicFx);
+    soundEngine.setBgVideoFx(bgVideoFx);
     soundEngine.toggleDrone(ambientDrone);
-  }, [soundType, clockVolume, isClockMuted, musicVolume, isMusicMuted, ambientDrone]);
+  }, [soundType, clockVolume, isClockMuted, musicVolume, isMusicMuted, musicFx, bgVideoFx, ambientDrone]);
 
   // Synchronize SoundEngine playback state with active mode's music state
   useEffect(() => {
@@ -585,21 +622,21 @@ function AppContent() {
     if (!musicYouTubeReadyRef.current) return;
 
     syncMusicYouTubePlayer(musicYouTubeIframeRef.current);
-  }, [isMusicPlaying, isMusicMuted, musicVolume, currentTrack.isYouTube, resolvedYouTubeMusicId, syncMusicYouTubePlayer]);
+  }, [isMusicPlaying, isMusicMuted, musicVolume, musicFx.speed, currentTrack.isYouTube, resolvedYouTubeMusicId, syncMusicYouTubePlayer]);
 
-  // Synchronize background HTML5 video element properties directly
+  // Synchronize background HTML5 video element properties & Web Audio DSP directly
   useEffect(() => {
     if (bgVideoRef.current) {
       bgVideoRef.current.volume = isBgVideoMuted ? 0 : bgVideoVolume;
       bgVideoRef.current.muted = isBgVideoMuted;
-      bgVideoRef.current.playbackRate = bgVideoSpeed;
+      applyMediaSpeedAndPitch(bgVideoRef.current, bgVideoFx.speed, bgVideoFx.preservePitch);
       if (isBgVideoPlaying) {
         bgVideoRef.current.play().catch(() => {});
       } else {
         bgVideoRef.current.pause();
       }
     }
-  }, [bgVideoVolume, isBgVideoMuted, isBgVideoPlaying, bgVideoSpeed, isPomodoroMode]);
+  }, [bgVideoVolume, isBgVideoMuted, isBgVideoPlaying, bgVideoFx, isPomodoroMode]);
 
   const handleUpdateCustomSettings = useCallback(
     (newSettings: ClockCustomSettings) => {
@@ -1322,6 +1359,10 @@ function AppContent() {
     } else if (bgVideoRef.current) {
       bgVideoRef.current.muted = next;
       bgVideoRef.current.volume = next ? 0 : bgVideoVolume;
+      if (!next) {
+        soundEngine.init();
+        soundEngine.attachBgVideoElement(bgVideoRef.current, currentBgVideoUrl);
+      }
     }
   };
 
@@ -1349,6 +1390,8 @@ function AppContent() {
       bgVideoRef.current.volume = vol;
       if (vol > 0 && isBgVideoMuted) {
         bgVideoRef.current.muted = false;
+        soundEngine.init();
+        soundEngine.attachBgVideoElement(bgVideoRef.current, currentBgVideoUrl);
         if (isPomodoroMode) {
           setPomodoroIsBgVideoMuted(false);
           updatePreferences({ pomodoroBgVideoMuted: false });
@@ -1360,20 +1403,49 @@ function AppContent() {
     }
   };
 
-  const handleBgVideoSpeedChange = (spd: number) => {
+  const handleBgVideoFxChange = (nextFx: AudioFxSettings) => {
+    const normalized = normalizeAudioFx(nextFx);
     if (isPomodoroMode) {
-      setPomodoroBgVideoSpeed(spd);
-      updatePreferences({ pomodoroBgVideoSpeed: spd });
+      setPomodoroBgVideoFx(normalized);
+      updatePreferences({
+        pomodoroBgVideoFx: normalized,
+        pomodoroBgVideoSpeed: normalized.speed,
+      });
     } else {
-      setCountdownBgVideoSpeed(spd);
-      updatePreferences({ bgVideoSpeed: spd });
+      setCountdownBgVideoFx(normalized);
+      updatePreferences({
+        bgVideoFx: normalized,
+        bgVideoSpeed: normalized.speed,
+      });
     }
+    soundEngine.setBgVideoFx(normalized, true);
     if (isCurrentBgYouTube && bgYouTubeIframeRef.current) {
-      sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [spd]);
+      sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [snapYouTubePlaybackRate(normalized.speed)]);
     } else if (bgVideoRef.current) {
-      bgVideoRef.current.playbackRate = spd;
+      applyMediaSpeedAndPitch(bgVideoRef.current, normalized.speed, normalized.preservePitch);
     }
   };
+
+  const handleChangeMusicFx = (nextFx: AudioFxSettings) => {
+    const normalized = normalizeAudioFx(nextFx);
+    if (isPomodoroMode) {
+      setPomodoroMusicFx(normalized);
+      updatePreferences({ pomodoroMusicFx: normalized });
+    } else {
+      setCountdownMusicFx(normalized);
+      updatePreferences({ musicFx: normalized });
+    }
+    soundEngine.setMusicFx(normalized, true);
+    if (currentTrack.isYouTube && musicYouTubeIframeRef.current) {
+      sendYouTubeCommand(musicYouTubeIframeRef.current, 'setPlaybackRate', [snapYouTubePlaybackRate(normalized.speed)]);
+    }
+  };
+
+  useEffect(() => {
+    if (!isCurrentBgVideo || isCurrentBgYouTube || isCurrentBgDriveEmbed || !currentBgVideoUrl || hasVideoError) {
+      soundEngine.attachBgVideoElement(null);
+    }
+  }, [isCurrentBgVideo, isCurrentBgYouTube, isCurrentBgDriveEmbed, currentBgVideoUrl, hasVideoError]);
 
   // Background YouTube synchronizer pulse
   useEffect(() => {
@@ -1393,7 +1465,7 @@ function AppContent() {
       } else {
         sendYouTubeCommand(iframe, 'mute');
       }
-      sendYouTubeCommand(iframe, 'setPlaybackRate', [bgVideoSpeed]);
+      sendYouTubeCommand(iframe, 'setPlaybackRate', [snapYouTubePlaybackRate(bgVideoSpeed)]);
       sendYouTubeCommand(iframe, 'setPlaybackQuality', ['highres']);
       sendYouTubeCommand(iframe, 'setPlaybackQualityRange', ['hd1080', 'highres']);
     };
@@ -1460,7 +1532,7 @@ function AppContent() {
           } else {
             sendYouTubeCommand(bgYouTubeIframeRef.current, 'mute');
           }
-          sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [bgVideoSpeed]);
+          sendYouTubeCommand(bgYouTubeIframeRef.current, 'setPlaybackRate', [snapYouTubePlaybackRate(bgVideoSpeed)]);
         }
       } catch {}
     };
@@ -1753,6 +1825,21 @@ function AppContent() {
   // Auto-hiding Zen HUD visibility
   const effectiveHudVisible = !isHudLockedHidden && (isHudActive || isAnyPanelOpen);
 
+  const shouldUseBgVideoCors = Boolean(
+    currentBgVideoUrl && !isSameOriginOrBlobUrl(currentBgVideoUrl) && !isNonCorsUrl(currentBgVideoUrl)
+  );
+  const isBgVideoCorsBlocked = Boolean(
+    currentBgVideoUrl && !isSameOriginOrBlobUrl(currentBgVideoUrl) && isNonCorsUrl(currentBgVideoUrl)
+  );
+  const isMusicCorsBlocked = Boolean(
+    currentTrack.url &&
+    !currentTrack.url.startsWith('synthetic:') &&
+    !currentTrack.isYouTube &&
+    !currentTrack.isSpotify &&
+    !isSameOriginOrBlobUrl(currentTrack.url) &&
+    isNonCorsUrl(currentTrack.url)
+  );
+
   return (
     <div
       onDoubleClick={(e) => {
@@ -1828,8 +1915,9 @@ function AppContent() {
       {isCurrentBgVideo && !isCurrentBgYouTube && !isCurrentBgDriveEmbed && currentBgVideoUrl && !hasVideoError && (
         <video
           ref={bgVideoRef}
-          key={`bg-video-${currentBgVideoUrl}`}
+          key={`bg-video-${currentBgVideoUrl}-${bgVideoCorsRetryNonce}`}
           src={currentBgVideoUrl}
+          crossOrigin={shouldUseBgVideoCors ? 'anonymous' : undefined}
           autoPlay
           loop={!(isPlaylistLooping && activePlaylist.items.length > 1)}
           muted={isBgVideoMuted}
@@ -1840,7 +1928,13 @@ function AppContent() {
               advancePlaylist(1);
             }
           }}
-          onError={() => {
+          onError={(e) => {
+            const vid = e.currentTarget;
+            if (shouldUseBgVideoCors && vid.readyState === 0) {
+              soundEngine.markBgVideoUrlNonCors(currentBgVideoUrl);
+              setBgVideoCorsRetryNonce((n) => n + 1);
+              return;
+            }
             setHasVideoError(true);
             if (currentBgVideoUrl.startsWith('/api/gdrive-stream')) {
               showToast('Google Drive stream unavailable or expired — reconnect in Artworks > Google Drive');
@@ -1852,7 +1946,8 @@ function AppContent() {
           onLoadedMetadata={(e) => {
             const vid = e.currentTarget;
             vid.volume = isBgVideoMuted ? 0 : bgVideoVolume;
-            vid.playbackRate = bgVideoSpeed;
+            applyMediaSpeedAndPitch(vid, bgVideoFx.speed, bgVideoFx.preservePitch);
+            soundEngine.attachBgVideoElement(vid, currentBgVideoUrl);
             if (isBgVideoPlaying) {
               vid.play().catch(() => {});
             } else {
@@ -2081,14 +2176,17 @@ function AppContent() {
               : (activeBackground?.title || 'Ambient Wallpaper')
           }
           isVideoMedia={isCurrentBgVideo}
+          isYouTubeMedia={isCurrentBgYouTube}
+          isDriveEmbed={isCurrentBgDriveEmbed}
+          isCorsBlocked={isBgVideoCorsBlocked}
           isPlaying={isBgVideoPlaying}
           onTogglePlay={handleToggleBgVideoPlay}
           isMuted={isBgVideoMuted}
           onToggleMute={handleToggleBgVideoMute}
           volume={bgVideoVolume}
           onVolumeChange={handleBgVideoVolumeChange}
-          speed={bgVideoSpeed}
-          onSpeedChange={handleBgVideoSpeedChange}
+          audioFx={bgVideoFx}
+          onAudioFxChange={handleBgVideoFxChange}
           hasPlaylist={isPlaylistLooping}
           playlistIndex={activePlaylistIndex}
           playlistCount={activePlaylist.items.length}
@@ -2140,6 +2238,9 @@ function AppContent() {
         setIsMusicPlaying={setActiveMusicPlaying}
         isMusicMuted={isMusicMuted}
         onToggleMusicMuted={handleToggleMusicMute}
+        musicFx={musicFx}
+        onChangeMusicFx={handleChangeMusicFx}
+        isMusicCorsBlocked={isMusicCorsBlocked}
         onAudioInteraction={() => setHasInteractedAudio(true)}
         onOpenSoundStudio={() => setIsSoundStudioOpen(true)}
         isHudVisible={effectiveHudVisible}
@@ -2220,6 +2321,9 @@ function AppContent() {
           onEnableAudio={() => {
             setHasInteractedAudio(true);
             soundEngine.init();
+            if (bgVideoRef.current && currentBgVideoUrl) {
+              soundEngine.attachBgVideoElement(bgVideoRef.current, currentBgVideoUrl);
+            }
             if (!isPomodoroMode) {
               handleSetClockMuted(false);
               soundEngine.playTick();
@@ -2323,6 +2427,9 @@ function AppContent() {
         setCurrentTrack={setActiveTrack}
         isMusicPlaying={isMusicPlaying}
         setIsMusicPlaying={setActiveMusicPlaying}
+        musicFx={musicFx}
+        onChangeMusicFx={handleChangeMusicFx}
+        isMusicCorsBlocked={isMusicCorsBlocked}
         onAudioInteraction={() => setHasInteractedAudio(true)}
         ambientMix={ambientMix}
         onChangeAmbientMix={handleChangeAmbientMix}

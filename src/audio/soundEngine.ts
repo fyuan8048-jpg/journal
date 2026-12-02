@@ -3,7 +3,20 @@
 // 1. Clock Ticking Sound (volume & mute)
 // 2. Background Soundtrack / Music (volume & mute)
 
-import type { AmbientLayerId, AmbientMixState, PomodoroAlertSound } from '../utils/countdown';
+import {
+  DEFAULT_AUDIO_FX,
+  type AmbientLayerId,
+  type AmbientMixState,
+  type AudioFxSettings,
+  type PomodoroAlertSound,
+} from '../utils/countdown';
+import {
+  AudioFxChannel,
+  applyMediaSpeedAndPitch,
+  isNonCorsUrl,
+  isSameOriginOrBlobUrl,
+  markNonCorsUrl,
+} from './audioFxProcessor';
 
 export type SoundEffectType =
   | 'doomsday'
@@ -107,7 +120,21 @@ class SoundEngine {
   private currentTrack: MusicTrack = BUILTIN_MUSIC_TRACKS[0];
   private isMusicPlaying: boolean = false;
   private trackGeneration: number = 0;
-  private synthMusicNodes: { oscs: OscillatorNode[]; gain: GainNode } | null = null;
+  private synthMusicNodes: {
+    voices: Array<{ osc: OscillatorNode; baseFreq: number }>;
+    lfos: Array<{ lfo: OscillatorNode; baseRate: number }>;
+    gain: GainNode;
+  } | null = null;
+  private musicFx: AudioFxSettings = { ...DEFAULT_AUDIO_FX };
+  private musicFxChannel: AudioFxChannel | null = null;
+  private musicCorsBlocked: boolean = false;
+
+  // Channel 3: Background Motion Video Audio DSP
+  private bgVideoFx: AudioFxSettings = { ...DEFAULT_AUDIO_FX };
+  private bgVideoFxChannel: AudioFxChannel | null = null;
+  private bgVideoEl: HTMLVideoElement | null = null;
+  private bgVideoUrl: string = '';
+  private bgVideoCorsBlocked: boolean = false;
 
   // Ambient Drone (linked to music or independent)
   private droneNodes: { oscs: OscillatorNode[]; gain: GainNode } | null = null;
@@ -124,6 +151,18 @@ class SoundEngine {
     Record<AmbientLayerId, { sources: AudioScheduledSourceNode[]; gain: GainNode }>
   > = {};
 
+  private ensureFxChannels() {
+    if (!this.ctx) return;
+    if (!this.musicFxChannel) {
+      this.musicFxChannel = new AudioFxChannel(this.ctx);
+      this.musicFxChannel.applySettings(this.musicFx);
+    }
+    if (!this.bgVideoFxChannel) {
+      this.bgVideoFxChannel = new AudioFxChannel(this.ctx);
+      this.bgVideoFxChannel.applySettings(this.bgVideoFx);
+    }
+  }
+
   private attachAutoResume() {
     if (this.autoResumeAttached || typeof window === 'undefined') return;
     this.autoResumeAttached = true;
@@ -134,6 +173,20 @@ class SoundEngine {
       }
       if (this.bgMusicMedia && this.isMusicPlaying && this.bgMusicMedia.paused) {
         this.bgMusicMedia.play().catch(() => {});
+      }
+      if (this.bgVideoEl && this.bgVideoUrl && !this.bgVideoCorsBlocked) {
+        const hasVideoDsp =
+          this.bgVideoFx.reverbMix > 0 ||
+          this.bgVideoFx.bassBoostDb > 0 ||
+          this.bgVideoFx.eightDEnabled ||
+          Math.abs(this.bgVideoFx.pan) > 0;
+        if (hasVideoDsp && !this.ctx) {
+          this.init();
+        }
+        if (this.bgVideoFxChannel) {
+          this.bgVideoFxChannel.attachMediaElement(this.bgVideoEl, this.bgVideoUrl);
+          this.bgVideoFxChannel.applySettings(this.bgVideoFx);
+        }
       }
       if (this.isDroneActive && !this.droneNodes) {
         this.startDrone();
@@ -159,6 +212,7 @@ class SoundEngine {
         console.warn('Web Audio not available:', e);
       }
     }
+    this.ensureFxChannels();
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -1015,6 +1069,99 @@ class SoundEngine {
     } catch {}
   }
 
+  // --- AUDIO FX CHANNELS (SPEED / PITCH / REVERB / BASS / 8D) ---
+  public setMusicFx(fx: AudioFxSettings, fromInteraction: boolean = false) {
+    this.musicFx = fx;
+    if (fromInteraction || this.isMusicPlaying) {
+      this.init();
+    } else {
+      this.ensureFxChannels();
+    }
+    this.musicFxChannel?.applySettings(fx);
+
+    if (this.bgMusicMedia) {
+      applyMediaSpeedAndPitch(this.bgMusicMedia, fx.speed, fx.preservePitch);
+    }
+
+    if (this.synthMusicNodes && this.ctx) {
+      const now = this.ctx.currentTime;
+      const pitchRatio = fx.preservePitch ? 1 : Math.max(0.25, Math.min(2.0, fx.speed));
+      const rateRatio = Math.max(0.25, Math.min(2.0, fx.speed));
+      this.synthMusicNodes.voices.forEach(({ osc, baseFreq }) => {
+        try {
+          osc.frequency.setTargetAtTime(baseFreq * pitchRatio, now, 0.05);
+        } catch {}
+      });
+      this.synthMusicNodes.lfos.forEach(({ lfo, baseRate }) => {
+        try {
+          lfo.frequency.setTargetAtTime(baseRate * rateRatio, now, 0.05);
+        } catch {}
+      });
+    }
+  }
+
+  public getMusicFx(): AudioFxSettings {
+    return this.musicFx;
+  }
+
+  public isMusicCorsBlocked(): boolean {
+    return this.musicCorsBlocked;
+  }
+
+  public setBgVideoFx(fx: AudioFxSettings, fromInteraction: boolean = false) {
+    this.bgVideoFx = fx;
+    if (fromInteraction) {
+      this.init();
+    } else {
+      this.ensureFxChannels();
+    }
+    if (this.bgVideoEl) {
+      applyMediaSpeedAndPitch(this.bgVideoEl, fx.speed, fx.preservePitch);
+      if (this.bgVideoFxChannel && this.bgVideoUrl && !this.bgVideoCorsBlocked) {
+        this.bgVideoFxChannel.attachMediaElement(this.bgVideoEl, this.bgVideoUrl);
+      }
+    }
+    this.bgVideoFxChannel?.applySettings(fx);
+  }
+
+  public getBgVideoFx(): AudioFxSettings {
+    return this.bgVideoFx;
+  }
+
+  public attachBgVideoElement(videoEl: HTMLVideoElement | null, url?: string) {
+    this.attachAutoResume();
+    this.bgVideoEl = videoEl;
+    this.bgVideoUrl = url || '';
+    if (!videoEl) {
+      this.bgVideoCorsBlocked = false;
+      this.bgVideoFxChannel?.disconnectCurrentMediaSource();
+      return;
+    }
+
+    this.bgVideoCorsBlocked = Boolean(url && isNonCorsUrl(url));
+    applyMediaSpeedAndPitch(videoEl, this.bgVideoFx.speed, this.bgVideoFx.preservePitch);
+
+    if (this.ctx) {
+      this.ensureFxChannels();
+      if (this.bgVideoFxChannel && url && !this.bgVideoCorsBlocked) {
+        this.bgVideoFxChannel.attachMediaElement(videoEl, url);
+        this.bgVideoFxChannel.applySettings(this.bgVideoFx);
+      } else {
+        this.bgVideoFxChannel?.disconnectCurrentMediaSource();
+      }
+    }
+  }
+
+  public markBgVideoUrlNonCors(url?: string) {
+    markNonCorsUrl(url);
+    this.bgVideoCorsBlocked = true;
+    this.bgVideoFxChannel?.disconnectCurrentMediaSource();
+  }
+
+  public isBgVideoCorsBlocked(): boolean {
+    return this.bgVideoCorsBlocked;
+  }
+
   // --- MUSIC TRACK MANAGEMENT ---
   public getCurrentTrack(): MusicTrack {
     return this.currentTrack;
@@ -1024,12 +1171,57 @@ class SoundEngine {
     return this.isMusicPlaying;
   }
 
+  private createPlayableMusicMedia(
+    url: string,
+    preferVideo: boolean,
+    allowCors: boolean,
+    generation: number
+  ): HTMLMediaElement {
+    const media: HTMLMediaElement = preferVideo ? document.createElement('video') : new Audio();
+    if (allowCors) {
+      media.crossOrigin = 'anonymous';
+    }
+    media.src = url;
+    media.loop = true;
+    media.volume = this.musicVolume;
+    media.muted = this.isMusicMuted;
+    if (preferVideo && media instanceof HTMLVideoElement) {
+      media.playsInline = true;
+      media.style.display = 'none';
+    }
+    applyMediaSpeedAndPitch(media, this.musicFx.speed, this.musicFx.preservePitch);
+
+    media.addEventListener('loadedmetadata', () => {
+      if (this.bgMusicMedia !== media || generation !== this.trackGeneration) return;
+      if (this.musicFxChannel && !this.musicCorsBlocked) {
+        this.musicFxChannel.attachMediaElement(media, url);
+        this.musicFxChannel.applySettings(this.musicFx);
+      }
+      applyMediaSpeedAndPitch(media, this.musicFx.speed, this.musicFx.preservePitch);
+    });
+
+    media.addEventListener('error', () => {
+      if (this.bgMusicMedia !== media || generation !== this.trackGeneration) return;
+      if (allowCors && media.readyState === 0) {
+        markNonCorsUrl(url);
+        this.musicCorsBlocked = true;
+        this.musicFxChannel?.disconnectCurrentMediaSource();
+        const fallback = this.createPlayableMusicMedia(url, false, false, generation);
+        this.bgMusicMedia = fallback;
+        fallback.play().catch(() => {});
+      }
+    });
+
+    return media;
+  }
+
   public playTrack(track: MusicTrack) {
     this.stopMusic();
     this.currentTrack = track;
     this.isMusicPlaying = true;
     this.trackGeneration += 1;
     const generation = this.trackGeneration;
+    this.musicCorsBlocked = false;
     this.init();
 
     if (track.url.startsWith('synthetic:')) {
@@ -1043,36 +1235,32 @@ class SoundEngine {
         return;
       }
       try {
-        if (track.isVideo) {
-          const video = document.createElement('video');
-          video.src = track.url;
-          video.loop = true;
-          video.playsInline = true;
-          video.volume = this.musicVolume;
-          video.muted = this.isMusicMuted;
-          video.style.display = 'none';
-          this.bgMusicMedia = video;
-          video.play().catch(err => {
+        const canTryCors = !isSameOriginOrBlobUrl(track.url) && !isNonCorsUrl(track.url);
+        this.musicCorsBlocked = Boolean(!isSameOriginOrBlobUrl(track.url) && isNonCorsUrl(track.url));
+        const media = this.createPlayableMusicMedia(
+          track.url,
+          Boolean(track.isVideo),
+          canTryCors,
+          generation
+        );
+        this.bgMusicMedia = media;
+        media.play().catch(err => {
+          if (track.isVideo && this.bgMusicMedia === media && generation === this.trackGeneration) {
             console.warn('Video audio playback failed, attempting audio fallback:', err);
             try {
-              const audio = new Audio(track.url);
-              audio.loop = true;
-              audio.volume = this.musicVolume;
-              audio.muted = this.isMusicMuted;
-              this.bgMusicMedia = audio;
-              audio.play().catch(() => {});
+              const fallbackAudio = this.createPlayableMusicMedia(
+                track.url,
+                false,
+                !isSameOriginOrBlobUrl(track.url) && !isNonCorsUrl(track.url),
+                generation
+              );
+              this.bgMusicMedia = fallbackAudio;
+              fallbackAudio.play().catch(() => {});
             } catch {}
-          });
-        } else {
-          const audio = new Audio(track.url);
-          audio.loop = true;
-          audio.volume = this.musicVolume;
-          audio.muted = this.isMusicMuted;
-          this.bgMusicMedia = audio;
-          audio.play().catch(err => {
+          } else {
             console.warn('Audio play failed:', err);
-          });
-        }
+          }
+        });
       } catch (e) {
         console.warn('Failed to start media track:', e);
       }
@@ -1095,6 +1283,7 @@ class SoundEngine {
   }
 
   private stopMusic() {
+    this.musicFxChannel?.disconnectCurrentMediaSource();
     if (this.bgMusicMedia) {
       try {
         this.bgMusicMedia.pause();
@@ -1108,8 +1297,11 @@ class SoundEngine {
         this.synthMusicNodes.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12);
         const nodes = this.synthMusicNodes;
         setTimeout(() => {
-          nodes.oscs.forEach(o => {
-            try { o.stop(); o.disconnect(); } catch {}
+          nodes.voices.forEach(({ osc }) => {
+            try { osc.stop(); osc.disconnect(); } catch {}
+          });
+          nodes.lfos.forEach(({ lfo }) => {
+            try { lfo.stop(); lfo.disconnect(); } catch {}
           });
           try { nodes.gain.disconnect(); } catch {}
         }, 220);
@@ -1132,14 +1324,18 @@ class SoundEngine {
     // Abort if paused, unmounted, or superseded while waiting for AudioContext.resume()
     if (!this.ctx || generation !== this.trackGeneration || !this.isMusicPlaying) return;
 
+    this.ensureFxChannels();
     const now = this.ctx.currentTime;
     const masterGain = this.ctx.createGain();
     const targetGain = this.isMusicMuted ? 0 : this.musicVolume * SoundEngine.SYNTH_MUSIC_GAIN_SCALE;
     masterGain.gain.setValueAtTime(0.001, now);
     masterGain.gain.linearRampToValueAtTime(Math.max(0.0001, targetGain), now + 0.85);
-    masterGain.connect(this.ctx.destination);
+    masterGain.connect(this.musicFxChannel ? this.musicFxChannel.getInputNode() : this.ctx.destination);
 
-    const oscs: OscillatorNode[] = [];
+    const voices: Array<{ osc: OscillatorNode; baseFreq: number }> = [];
+    const lfos: Array<{ lfo: OscillatorNode; baseRate: number }> = [];
+    const pitchRatio = this.musicFx.preservePitch ? 1 : Math.max(0.25, Math.min(2.0, this.musicFx.speed));
+    const rateRatio = Math.max(0.25, Math.min(2.0, this.musicFx.speed));
 
     const createWarmPadVoice = (
       freq: number,
@@ -1154,7 +1350,7 @@ class SoundEngine {
       const voiceGain = this.ctx.createGain();
 
       osc.type = waveform;
-      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.setValueAtTime(freq * pitchRatio, now);
       if (detuneCents !== 0) {
         osc.detune.setValueAtTime(detuneCents, now);
       }
@@ -1170,7 +1366,7 @@ class SoundEngine {
       voiceGain.connect(masterGain);
 
       osc.start(now);
-      oscs.push(osc);
+      voices.push({ osc, baseFreq: freq });
       return filter;
     };
 
@@ -1179,12 +1375,12 @@ class SoundEngine {
       const lfo = this.ctx.createOscillator();
       const lfoGain = this.ctx.createGain();
       lfo.type = 'sine';
-      lfo.frequency.setValueAtTime(rateHz, now);
+      lfo.frequency.setValueAtTime(rateHz * rateRatio, now);
       lfoGain.gain.setValueAtTime(depthHz, now);
       lfo.connect(lfoGain);
       lfoGain.connect(filter.frequency);
       lfo.start(now);
-      oscs.push(lfo);
+      lfos.push({ lfo, baseRate: rateHz });
     };
 
     if (type === 'synthetic:doomsday') {
@@ -1226,7 +1422,7 @@ class SoundEngine {
       addFilterLfo(fTop, 0.13, 180);
     }
 
-    this.synthMusicNodes = { oscs, gain: masterGain };
+    this.synthMusicNodes = { voices, lfos, gain: masterGain };
   }
 
   public toggleDrone(enable?: boolean) {

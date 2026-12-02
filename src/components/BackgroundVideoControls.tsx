@@ -7,24 +7,29 @@ import {
   Video,
   ChevronUp,
   ChevronDown,
-  Gauge,
   SkipBack,
   SkipForward,
   Repeat,
+  Sparkles,
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
+import { isAudioFxActive, type AudioFxSettings } from '../utils/countdown';
+import { AudioFxControls } from './AudioFxControls';
 
 interface BackgroundVideoControlsProps {
   title?: string;
   isVideoMedia?: boolean;
+  isYouTubeMedia?: boolean;
+  isDriveEmbed?: boolean;
+  isCorsBlocked?: boolean;
   isPlaying: boolean;
   onTogglePlay: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
   volume: number;
   onVolumeChange: (vol: number) => void;
-  speed: number;
-  onSpeedChange: (speed: number) => void;
+  audioFx: AudioFxSettings;
+  onAudioFxChange: (fx: AudioFxSettings) => void;
   hasPlaylist?: boolean;
   playlistIndex?: number;
   playlistCount?: number;
@@ -38,14 +43,17 @@ interface BackgroundVideoControlsProps {
 export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = ({
   title = 'Motion Artwork',
   isVideoMedia = true,
+  isYouTubeMedia = false,
+  isDriveEmbed = false,
+  isCorsBlocked = false,
   isPlaying,
   onTogglePlay,
   isMuted,
   onToggleMute,
   volume,
   onVolumeChange,
-  speed,
-  onSpeedChange,
+  audioFx,
+  onAudioFxChange,
   hasPlaylist = false,
   playlistIndex = 0,
   playlistCount = 0,
@@ -56,14 +64,15 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
   onHudHoverChange,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const fxActive = isAudioFxActive(audioFx);
 
-  const cycleSpeed = () => {
-    soundEngine.playSelect();
-    const speeds = [0.5, 1.0, 1.5, 2.0];
-    const currentIndex = speeds.indexOf(speed);
-    const nextSpeed = speeds[(currentIndex + 1) % speeds.length];
-    onSpeedChange(nextSpeed);
-  };
+  const limitationNote = isDriveEmbed
+    ? 'Google Drive preview embed controls its own playback — connect Google Drive in Artworks for full Video FX.'
+    : isYouTubeMedia
+    ? 'YouTube stream active: Speed (0.5×–2×) applies; Reverb, Bass & 8D work on local, uploaded & Google Drive videos.'
+    : isCorsBlocked
+    ? 'This external video server restricts Web Audio CORS — Speed & Pitch work; Reverb/Bass bypassed.'
+    : undefined;
 
   return (
     <div
@@ -78,8 +87,8 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
     >
       <div
         className={`p-1.5 ${
-          isExpanded ? 'rounded-2xl w-72 p-3' : 'rounded-full w-auto'
-        } bg-black/30 hover:bg-black/50 border border-white/10 hover:border-white/20 backdrop-blur-xl shadow-[0_8px_28px_rgba(0,0,0,0.4)] text-white transition-all duration-300 flex flex-col gap-2`}
+          isExpanded ? 'rounded-2xl w-80 sm:w-[340px] max-h-[72dvh] overflow-y-auto p-3.5 custom-scrollbar' : 'rounded-full w-auto'
+        } bg-black/40 hover:bg-black/55 border border-white/15 hover:border-white/25 backdrop-blur-2xl shadow-[0_10px_32px_rgba(0,0,0,0.5)] text-white transition-all duration-300 flex flex-col gap-2`}
       >
         <div className="flex items-center gap-1">
           <button
@@ -89,7 +98,7 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
             }}
             onMouseEnter={() => soundEngine.playUiHover()}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 transition-all text-white/90 text-xs font-medium"
-            title={hasPlaylist ? 'Toggle Background Loop & Motion Controls' : 'Toggle Background Motion Controls'}
+            title={hasPlaylist ? 'Toggle Background Loop & Audio FX Controls' : 'Toggle Background Audio & FX Controls'}
           >
             {hasPlaylist ? (
               <Repeat className="w-3.5 h-3.5 text-emerald-300" />
@@ -101,6 +110,9 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
                 ? `Loop ${playlistIndex + 1}/${playlistCount}`
                 : 'Motion'}
             </span>
+            {fxActive && (
+              <Sparkles className="w-3 h-3 text-violet-300 shrink-0" aria-label="Audio FX Active" />
+            )}
             {isExpanded ? (
               <ChevronDown className="w-3.5 h-3.5 text-white/60" />
             ) : (
@@ -194,9 +206,23 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
                       <Volume2 className="w-3 h-3 text-violet-300" />
                       <span>Video Audio</span>
                     </span>
-                    <span className="font-mono text-[10px] text-neutral-400">
-                      {isMuted ? 'Muted' : `${Math.round(volume * 100)}%`}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {isMuted && fxActive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onToggleMute();
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[9px] font-bold hover:bg-violet-500/30 transition-colors"
+                        >
+                          Unmute to hear FX
+                        </button>
+                      )}
+                      <span className="font-mono text-[10px] text-neutral-400">
+                        {isMuted ? 'Muted' : `${Math.round(volume * 100)}%`}
+                      </span>
+                    </div>
                   </div>
                   <input
                     type="range"
@@ -209,19 +235,25 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
                   />
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11px] text-neutral-300 flex items-center gap-1.5">
-                    <Gauge className="w-3 h-3 text-violet-300" />
-                    <span>Playback Speed</span>
-                  </span>
-                  <button
-                    onClick={cycleSpeed}
-                    className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 font-mono font-bold text-[10px] transition-all"
-                    title="Cycle Playback Rate"
-                  >
-                    {speed}x
-                  </button>
-                </div>
+                {!isDriveEmbed && (
+                  <div className="pt-2 border-t border-white/10">
+                    <AudioFxControls
+                      fx={audioFx}
+                      onChange={onAudioFxChange}
+                      accent="violet"
+                      compact
+                      title="Video Audio FX"
+                      speedOnly={isYouTubeMedia}
+                      limitationNote={limitationNote}
+                    />
+                  </div>
+                )}
+
+                {isDriveEmbed && limitationNote && (
+                  <p className="text-[10px] leading-relaxed text-amber-200/85 bg-amber-500/10 border border-amber-400/25 rounded-xl px-2.5 py-1.5">
+                    {limitationNote}
+                  </p>
+                )}
               </>
             )}
           </div>

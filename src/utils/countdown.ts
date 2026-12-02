@@ -502,3 +502,123 @@ export const DEFAULT_BACKGROUND_PLAYLIST_CONFIG: BackgroundPlaylistConfig = {
   maxVideoDurationSec: 0,
   items: [],
 };
+
+export interface AudioFxSettings {
+  speed: number;          // 0.50 to 2.00 playback rate
+  preservePitch: boolean; // false = tape/vinyl pitch shift with speed, true = keep original pitch
+  reverbMix: number;      // 0 to 100 (%)
+  reverbDecay: number;    // 0.5 to 8.0 (seconds)
+  bassBoostDb: number;    // 0 to 15 (dB)
+  eightDEnabled: boolean; // Auto-panning 8D orbit sweep
+  eightDPeriodSec: number;// 2 to 20 (seconds per orbit)
+  pan: number;            // -100 to 100 (manual stereo pan when 8D is off)
+}
+
+export const DEFAULT_AUDIO_FX: AudioFxSettings = {
+  speed: 1.0,
+  preservePitch: false,
+  reverbMix: 0,
+  reverbDecay: 3.0,
+  bassBoostDb: 0,
+  eightDEnabled: false,
+  eightDPeriodSec: 8,
+  pan: 0,
+};
+
+export interface AudioFxPreset {
+  id: string;
+  label: string;
+  settings: AudioFxSettings;
+}
+
+export const AUDIO_FX_PRESETS: AudioFxPreset[] = [
+  {
+    id: 'normal',
+    label: 'Normal',
+    settings: { ...DEFAULT_AUDIO_FX },
+  },
+  {
+    id: 'slowed_reverb',
+    label: 'Slowed + Reverb',
+    settings: {
+      speed: 0.84,
+      preservePitch: false,
+      reverbMix: 45,
+      reverbDecay: 3.8,
+      bassBoostDb: 4.5,
+      eightDEnabled: false,
+      eightDPeriodSec: 8,
+      pan: 0,
+    },
+  },
+  {
+    id: 'midnight_8d',
+    label: 'Midnight 8D',
+    settings: {
+      speed: 0.86,
+      preservePitch: false,
+      reverbMix: 52,
+      reverbDecay: 4.5,
+      bassBoostDb: 6.0,
+      eightDEnabled: true,
+      eightDPeriodSec: 8,
+      pan: 0,
+    },
+  },
+  {
+    id: 'deep_bass',
+    label: 'Deep Bass',
+    settings: {
+      speed: 0.94,
+      preservePitch: false,
+      reverbMix: 18,
+      reverbDecay: 2.4,
+      bassBoostDb: 10.5,
+      eightDEnabled: false,
+      eightDPeriodSec: 8,
+      pan: 0,
+    },
+  },
+  {
+    id: 'nightcore',
+    label: 'Nightcore',
+    settings: {
+      speed: 1.22,
+      preservePitch: false,
+      reverbMix: 16,
+      reverbDecay: 2.0,
+      bassBoostDb: 2.0,
+      eightDEnabled: false,
+      eightDPeriodSec: 8,
+      pan: 0,
+    },
+  },
+];
+
+export function normalizeAudioFx(
+  partial?: Partial<AudioFxSettings> | null,
+  fallbackSpeed?: number
+): AudioFxSettings {
+  const baseSpeed = typeof fallbackSpeed === 'number' && Number.isFinite(fallbackSpeed) ? fallbackSpeed : DEFAULT_AUDIO_FX.speed;
+  return {
+    speed: Math.max(0.5, Math.min(2.0, typeof partial?.speed === 'number' ? partial.speed : baseSpeed)),
+    preservePitch: typeof partial?.preservePitch === 'boolean' ? partial.preservePitch : DEFAULT_AUDIO_FX.preservePitch,
+    reverbMix: Math.max(0, Math.min(100, typeof partial?.reverbMix === 'number' ? partial.reverbMix : DEFAULT_AUDIO_FX.reverbMix)),
+    reverbDecay: Math.max(0.5, Math.min(8.0, typeof partial?.reverbDecay === 'number' ? partial.reverbDecay : DEFAULT_AUDIO_FX.reverbDecay)),
+    bassBoostDb: Math.max(0, Math.min(15, typeof partial?.bassBoostDb === 'number' ? partial.bassBoostDb : DEFAULT_AUDIO_FX.bassBoostDb)),
+    eightDEnabled: typeof partial?.eightDEnabled === 'boolean' ? partial.eightDEnabled : DEFAULT_AUDIO_FX.eightDEnabled,
+    eightDPeriodSec: Math.max(2, Math.min(20, typeof partial?.eightDPeriodSec === 'number' ? partial.eightDPeriodSec : DEFAULT_AUDIO_FX.eightDPeriodSec)),
+    pan: Math.max(-100, Math.min(100, typeof partial?.pan === 'number' ? partial.pan : DEFAULT_AUDIO_FX.pan)),
+  };
+}
+
+export function isAudioFxActive(fx?: AudioFxSettings | null): boolean {
+  if (!fx) return false;
+  return (
+    Math.abs(fx.speed - 1.0) > 0.005 ||
+    fx.reverbMix > 0.5 ||
+    fx.bassBoostDb > 0.1 ||
+    fx.eightDEnabled ||
+    Math.abs(fx.pan) > 1
+  );
+}

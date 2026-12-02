@@ -11,6 +11,7 @@ import {
   type AmbientMixState,
   type StudyStats,
   type BackgroundPlaylistConfig,
+  type AudioFxSettings,
   DEFAULT_COUNTDOWN_EVENTS,
   DEFAULT_CLOCK_CUSTOM_SETTINGS,
   DEFAULT_POMODORO_CLOCK_CUSTOM_SETTINGS,
@@ -18,6 +19,7 @@ import {
   DEFAULT_AMBIENT_MIX,
   DEFAULT_STUDY_STATS,
   DEFAULT_BACKGROUND_PLAYLIST_CONFIG,
+  DEFAULT_AUDIO_FX,
   getLocalDateKey,
 } from '../utils/countdown';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
@@ -29,8 +31,12 @@ import {
   sendPasswordResetEmail,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   reauthenticateWithPopup,
+  reauthenticateWithRedirect,
   linkWithPopup,
+  linkWithRedirect,
+  getRedirectResult,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
@@ -130,7 +136,9 @@ export interface UserProfile {
     bgVideoMuted?: boolean;
     bgVideoPlaying?: boolean;
     bgVideoSpeed?: number;
+    bgVideoFx?: AudioFxSettings;
     bgMotionEnabled?: boolean;
+    musicFx?: AudioFxSettings;
     // Cozy Pomodoro Mode, Ambient Mixer & Daily Study Stats
     appMode?: AppMode;
     pomodoroSettings?: PomodoroSettings;
@@ -147,12 +155,14 @@ export interface UserProfile {
     pomodoroBgVideoMuted?: boolean;
     pomodoroBgVideoPlaying?: boolean;
     pomodoroBgVideoSpeed?: number;
+    pomodoroBgVideoFx?: AudioFxSettings;
     pomodoroBgMotionEnabled?: boolean;
     pomodoroMusicTrackId?: string;
     pomodoroMusicYouTubeId?: string;
     pomodoroMusicVolume?: number;
     pomodoroIsMusicMuted?: boolean;
     pomodoroIsMusicPlaying?: boolean;
+    pomodoroMusicFx?: AudioFxSettings;
     pomodoroAmbientDrone?: boolean;
     pomodoroSoundType?: SoundEffectType;
     pomodoroClockVolume?: number;
@@ -211,6 +221,36 @@ interface AuthContextType {
 
 const STORAGE_KEY_USERS = 'avengers_doomsday_clock_users_v3';
 const STORAGE_KEY_CURRENT = 'avengers_doomsday_clock_current_user_v3';
+const REDIRECT_INTENT_KEY = 'journal_oauth_redirect_intent_v1';
+const REDIRECT_GUEST_PREFS_KEY = 'journal_oauth_guest_prefs_v1';
+
+function getFirebaseErrorCode(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: unknown }).code || '')
+    : '';
+}
+
+function isPopupBlockedError(err: unknown): boolean {
+  const code = getFirebaseErrorCode(err);
+  const msg = err instanceof Error ? err.message : '';
+  return code === 'auth/popup-blocked' || msg.includes('auth/popup-blocked');
+}
+
+function isPopupCancelledError(err: unknown): boolean {
+  const code = getFirebaseErrorCode(err);
+  return code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request';
+}
+
+function buildGoogleDriveProvider(loginHint?: string | null): GoogleAuthProvider {
+  const driveProvider = new GoogleAuthProvider();
+  driveProvider.addScope('https://www.googleapis.com/auth/drive.readonly');
+  driveProvider.setCustomParameters({
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    ...(loginHint ? { login_hint: loginHint } : {}),
+  });
+  return driveProvider;
+}
 
 const DEFAULT_AVATARS = ['🛡️', '⚡', '👑', '👁️', '🪐', '🔮', '🤖', '💀', '🌌'];
 
@@ -267,6 +307,8 @@ const DEFAULT_GUEST: UserProfile = {
     bgVideoMuted: true,
     bgVideoPlaying: true,
     bgVideoSpeed: 1.0,
+    bgVideoFx: { ...DEFAULT_AUDIO_FX },
+    musicFx: { ...DEFAULT_AUDIO_FX },
     // Cozy Pomodoro defaults (Independent from Countdown)
     appMode: 'countdown',
     pomodoroSettings: DEFAULT_POMODORO_SETTINGS,
@@ -277,11 +319,13 @@ const DEFAULT_GUEST: UserProfile = {
     pomodoroBgVideoMuted: true,
     pomodoroBgVideoPlaying: true,
     pomodoroBgVideoSpeed: 1.0,
+    pomodoroBgVideoFx: { ...DEFAULT_AUDIO_FX },
     pomodoroMusicTrackId: 'marvel-lofi-chill',
     pomodoroMusicYouTubeId: 'jfKfPfyJRdk',
     pomodoroMusicVolume: 0.5,
     pomodoroIsMusicMuted: false,
     pomodoroIsMusicPlaying: false,
+    pomodoroMusicFx: { ...DEFAULT_AUDIO_FX },
     pomodoroAmbientDrone: false,
     pomodoroSoundType: 'none',
     pomodoroClockVolume: 0.4,
@@ -421,6 +465,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const firestore = db;
     const authInstance = auth;
     if (!isFirebaseConfigured || !authInstance || !firestore) return;
+
+    // Restore guest preferences snapshot if returning from an OAuth redirect
+    try {
+      const savedGuestPrefs = sessionStorage.getItem(REDIRECT_GUEST_PREFS_KEY);
+      if (savedGuestPrefs) {
+        pendingGuestMergeRef.current = JSON.parse(savedGuestPrefs) as UserProfile['preferences'];
+        sessionStorage.removeItem(REDIRECT_GUEST_PREFS_KEY);
+      }
+    } catch {}
+
+    // Capture Google OAuth / Drive access token if returning from signInWithRedirect fallback
+    void getRedirectResult(authInstance)
+      .then(async (redirectResult) => {
+        try {
+          sessionStorage.removeItem(REDIRECT_INTENT_KEY);
+        } catch {}
+        if (!redirectResult) return;
+        const credential = GoogleAuthProvider.credentialFromResult(redirectResult);
+        const token = credential?.accessToken;
+        if (token) {
+          await syncDriveProxySession(token, 3500, redirectResult.user.email || undefined);
+          setDriveAccessToken(token);
+          setDriveEmail(redirectResult.user.email || null);
+        }
+      })
+      .catch((err) => {
+        try {
+          sessionStorage.removeItem(REDIRECT_INTENT_KEY);
+        } catch {}
+        console.warn('Google redirect sign-in completion warning:', err);
+      });
+
     const unsubscribe = onAuthStateChanged(authInstance, async (user) => {
       if (user) {
         try {
@@ -693,39 +769,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!isFirebaseConfigured || !authInstance) {
       return { success: false, error: 'Firebase Authentication is not configured' };
     }
+    const driveProvider = buildGoogleDriveProvider(authInstance.currentUser?.email);
+    const existing = authInstance.currentUser;
+    const hasGoogle = Boolean(existing?.providerData.some(p => p.providerId === 'google.com'));
+
+    if (!existing && currentUser.id === 'guest') {
+      pendingGuestMergeRef.current = currentUser.preferences;
+    }
+
     try {
-      const driveProvider = new GoogleAuthProvider();
-      driveProvider.addScope('https://www.googleapis.com/auth/drive.readonly');
-      driveProvider.setCustomParameters({
-        prompt: 'consent',
-        include_granted_scopes: 'true',
-        ...(authInstance.currentUser?.email ? { login_hint: authInstance.currentUser.email } : {}),
-      });
-
-      if (!authInstance.currentUser && currentUser.id === 'guest') {
-        pendingGuestMergeRef.current = currentUser.preferences;
-      }
-
-      let result;
-      const existing = authInstance.currentUser;
-      if (existing) {
-        const hasGoogle = existing.providerData.some(p => p.providerId === 'google.com');
-        if (hasGoogle) {
-          try {
-            result = await reauthenticateWithPopup(existing, driveProvider);
-          } catch {
-            result = await signInWithPopup(authInstance, driveProvider);
-          }
-        } else {
-          try {
-            result = await linkWithPopup(existing, driveProvider);
-          } catch {
-            result = await signInWithPopup(authInstance, driveProvider);
-          }
-        }
-      } else {
-        result = await signInWithPopup(authInstance, driveProvider);
-      }
+      // Execute a single popup call directly from the user click handler so browsers never block a chained second popup
+      const result = existing && !hasGoogle
+        ? await linkWithPopup(existing, driveProvider)
+        : existing && hasGoogle
+          ? await reauthenticateWithPopup(existing, driveProvider)
+          : await signInWithPopup(authInstance, driveProvider);
 
       const credential = GoogleAuthProvider.credentialFromResult(result);
       const token = credential?.accessToken;
@@ -741,8 +799,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setDriveEmail(result.user.email || null);
       return { success: true, accessToken: token };
     } catch (e: any) {
+      if (isPopupBlockedError(e)) {
+        try {
+          sessionStorage.setItem(REDIRECT_INTENT_KEY, 'drive');
+          if (!existing && currentUser.id === 'guest') {
+            sessionStorage.setItem(REDIRECT_GUEST_PREFS_KEY, JSON.stringify(currentUser.preferences));
+          }
+          if (existing && !hasGoogle) {
+            await linkWithRedirect(existing, driveProvider);
+          } else if (existing && hasGoogle) {
+            await reauthenticateWithRedirect(existing, driveProvider);
+          } else {
+            await signInWithRedirect(authInstance, driveProvider);
+          }
+          return {
+            success: false,
+            error: 'Popup blocked by browser — redirecting to Google Drive sign-in...',
+          };
+        } catch (redirectErr: any) {
+          pendingGuestMergeRef.current = null;
+          return {
+            success: false,
+            error: redirectErr?.message || 'Popup was blocked by your browser. Please allow popups for this site and retry.',
+          };
+        }
+      }
+
       pendingGuestMergeRef.current = null;
-      return { success: false, error: e.message || 'Google Drive connection cancelled or failed' };
+      if (isPopupCancelledError(e)) {
+        return { success: false, error: 'Google Drive sign-in popup was closed before finishing.' };
+      }
+      if (getFirebaseErrorCode(e) === 'auth/credential-already-in-use') {
+        return {
+          success: false,
+          error: 'This Google account is already linked to a different profile. Sign out first or use "Continue with Google" to switch accounts.',
+        };
+      }
+      return { success: false, error: e?.message || 'Google Drive connection cancelled or failed' };
     }
   };
 
@@ -750,8 +843,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const firestore = db;
     const authInstance = auth;
     if (!isFirebaseConfigured || !authInstance || !firestore) return { success: false, error: 'Firebase is not configured' };
+    const provider = new GoogleAuthProvider();
     try {
-      const provider = new GoogleAuthProvider();
       const result = await signInWithPopup(authInstance, provider);
       const user = result.user;
       
@@ -808,7 +901,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return { success: true };
     } catch (e: any) {
-      return { success: false, error: e.message || 'Google sign-in failed' };
+      if (isPopupBlockedError(e)) {
+        try {
+          sessionStorage.setItem(REDIRECT_INTENT_KEY, 'google');
+          if (currentUser.id === 'guest') {
+            sessionStorage.setItem(REDIRECT_GUEST_PREFS_KEY, JSON.stringify(currentUser.preferences));
+          }
+          await signInWithRedirect(authInstance, provider);
+          return {
+            success: false,
+            error: 'Popup blocked by browser — redirecting to Google sign-in...',
+          };
+        } catch (redirectErr: any) {
+          return {
+            success: false,
+            error: redirectErr?.message || 'Popup was blocked by your browser. Please allow popups for this site and retry.',
+          };
+        }
+      }
+      if (isPopupCancelledError(e)) {
+        return { success: false, error: 'Google sign-in popup was closed before finishing.' };
+      }
+      return { success: false, error: e?.message || 'Google sign-in failed' };
     }
   };
 

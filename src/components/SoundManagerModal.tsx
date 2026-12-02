@@ -25,11 +25,14 @@ import {
   type AppMode,
   type AmbientLayerId,
   type AmbientMixState,
+  type AudioFxSettings,
   DEFAULT_AMBIENT_MIX,
+  DEFAULT_AUDIO_FX,
 } from '../utils/countdown';
 import { useAuth } from '../context/AuthContext';
 import { get, set as idbSet, del as idbDel } from 'idb-keyval';
 import { parseMediaUrl, fetchLinkMetadata, type ParsedMedia } from '../utils/mediaUrlParser';
+import { AudioFxControls } from './AudioFxControls';
 
 interface SoundManagerModalProps {
   isOpen: boolean;
@@ -47,6 +50,9 @@ interface SoundManagerModalProps {
   setCurrentTrack: (track: MusicTrack) => void;
   isMusicPlaying: boolean;
   setIsMusicPlaying: (playing: boolean) => void;
+  musicFx?: AudioFxSettings;
+  onChangeMusicFx?: (fx: AudioFxSettings) => void;
+  isMusicCorsBlocked?: boolean;
   onAudioInteraction?: () => void;
   ambientMix?: AmbientMixState;
   onChangeAmbientMix?: (mix: AmbientMixState) => void;
@@ -70,6 +76,9 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   setCurrentTrack,
   isMusicPlaying,
   setIsMusicPlaying,
+  musicFx = DEFAULT_AUDIO_FX,
+  onChangeMusicFx,
+  isMusicCorsBlocked = false,
   onAudioInteraction,
   ambientMix = DEFAULT_AMBIENT_MIX,
   onChangeAmbientMix,
@@ -569,6 +578,31 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Music Audio FX: Slowed, Reverb, Bass Boost, 8D Orbit */}
+              {onChangeMusicFx && (
+                <div className="p-4 sm:p-5 rounded-2xl bg-white/5 border border-white/10">
+                  <AudioFxControls
+                    fx={musicFx}
+                    onChange={(nextFx) => {
+                      onAudioInteraction?.();
+                      onChangeMusicFx(nextFx);
+                    }}
+                    accent={isPomodoro ? 'amber' : 'emerald'}
+                    title="Music Audio FX • Slowed, Reverb & Bass"
+                    speedOnly={Boolean(currentTrack.isYouTube)}
+                    limitationNote={
+                      currentTrack.isSpotify
+                        ? 'Spotify embed controls its own playback — choose a local, uploaded, or built-in track for Speed, Reverb & Bass.'
+                        : currentTrack.isYouTube
+                        ? 'YouTube track active: Speed (0.5×–2×) applies on non-live videos; Reverb, Bass & 8D work on uploaded, web & built-in tracks.'
+                        : isMusicCorsBlocked
+                        ? 'External audio host blocks Web Audio CORS — Speed & Pitch apply; Reverb & Bass bypassed.'
+                        : undefined
+                    }
+                  />
+                </div>
+              )}
 
               {/* Add Custom Music Track */}
               <div className="p-5 rounded-2xl bg-neutral-900/80 border border-white/10 space-y-3">

@@ -37,7 +37,7 @@ export const AudioUnlockBanner: React.FC<AudioUnlockBannerProps> = ({
         <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             onClick={() => {
-              soundEngine.init();
+              soundEngine.init(true);
               soundEngine.setClockMuted(false);
               soundEngine.playTick();
               onEnableAudio();

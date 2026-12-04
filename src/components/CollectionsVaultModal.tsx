@@ -19,7 +19,7 @@ import GlassFolder, { type FolderFile } from '@/components/ui/glass-folder-cards
 import { useAuth, type UserCustomImage, type SavedTheme } from '../context/AuthContext';
 import { soundEngine, BUILTIN_MUSIC_TRACKS, type MusicTrack } from '../audio/soundEngine';
 import { CLOCK_PRESETS, type ClockStylePreset } from '../utils/themeAdapter';
-import { compressImage, storeImageBlob } from '../utils/mediaStorage';
+import { compressImage, storeImageBlob, createLiveObjectUrl } from '../utils/mediaStorage';
 import { extractYouTubeId, parseMediaUrl } from '../utils/mediaUrlParser';
 import { CURATED_BACKGROUNDS, type BackgroundItem } from '../data/curatedBackgrounds';
 import type { ClockCustomSettings } from '../utils/countdown';
@@ -231,8 +231,12 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
 
       if (isVideo) {
         const storageKey = `vid_${Date.now()}`;
-        await storeImageBlob(storageKey, file);
-        const objectUrl = URL.createObjectURL(file);
+        try {
+          await storeImageBlob(storageKey, file);
+        } catch (storageErr) {
+          console.warn('Skipping IndexedDB video persistence on mobile quota limit:', storageErr);
+        }
+        const objectUrl = createLiveObjectUrl(file);
 
         addCustomImage({
           name,
@@ -247,7 +251,9 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
       } else {
         const compressed = await compressImage(file, 1920, 1080, 0.84);
         const storageKey = `img_${Date.now()}`;
-        await storeImageBlob(storageKey, compressed.blob);
+        try {
+          await storeImageBlob(storageKey, compressed.blob);
+        } catch {}
 
         addCustomImage({
           name,
@@ -400,6 +406,7 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
 
   // Click Handler for Folder 2 (Soundtrack & YouTube Music)
   const handleSelectSoundtrack = (_file: FolderFile, index: number) => {
+    soundEngine.init(true);
     soundEngine.playSelect();
     const track = allMusicTracks[index];
     if (track) {
@@ -738,7 +745,7 @@ export const CollectionsVaultModal: React.FC<CollectionsVaultModalProps> = ({
                   <input
                     type="file"
                     ref={fileInputRef}
-                    accept="image/*,video/mp4,video/webm"
+                    accept="image/*,video/*,.mp4,.webm,.mov,.mkv,.m4v"
                     onChange={handleFileUpload}
                     disabled={isUploading}
                     className="block w-full text-xs text-neutral-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 file:cursor-pointer cursor-pointer"

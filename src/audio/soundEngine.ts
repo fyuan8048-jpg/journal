@@ -13,6 +13,7 @@ import {
 import {
   AudioFxChannel,
   applyMediaSpeedAndPitch,
+  hasActiveWebAudioDsp,
   isNonCorsUrl,
   isSameOriginOrBlobUrl,
   markNonCorsUrl,
@@ -106,6 +107,10 @@ class SoundEngine {
   private static readonly SYNTH_MUSIC_GAIN_SCALE = 0.42;
   private ctx: AudioContext | null = null;
   private autoResumeAttached: boolean = false;
+  private hasUserGesture: boolean = false;
+  private gestureCallbacks = new Set<() => void>();
+  private musicBlockedCallbacks = new Set<(blocked: boolean) => void>();
+  private musicPlaybackBlocked: boolean = false;
 
   // Channel 1: Clock Ticking
   private clockVolume: number = 0.6; // 0.0 to 1.0
@@ -163,47 +168,151 @@ class SoundEngine {
     }
   }
 
+  private configureMobileAudioSession() {
+    try {
+      const nav = navigator as unknown as { audioSession?: { type: string } };
+      if (nav?.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {}
+  }
+
+  private setMusicPlaybackBlocked(blocked: boolean) {
+    if (this.musicPlaybackBlocked === blocked) return;
+    this.musicPlaybackBlocked = blocked;
+    this.musicBlockedCallbacks.forEach((cb) => {
+      try {
+        cb(blocked);
+      } catch {}
+    });
+  }
+
+  public isMusicPlaybackBlocked(): boolean {
+    return this.musicPlaybackBlocked;
+  }
+
+  public onMusicPlaybackBlockedChange(cb: (blocked: boolean) => void): () => void {
+    this.musicBlockedCallbacks.add(cb);
+    cb(this.musicPlaybackBlocked);
+    return () => {
+      this.musicBlockedCallbacks.delete(cb);
+    };
+  }
+
+  public onUserGesture(cb: () => void): () => void {
+    this.attachAutoResume();
+    this.gestureCallbacks.add(cb);
+    return () => {
+      this.gestureCallbacks.delete(cb);
+    };
+  }
+
+  private onContextResumed() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.ensureFxChannels();
+
+    if (this.isMusicPlaying && this.currentTrack.url.startsWith('synthetic:') && !this.synthMusicNodes) {
+      void this.startSyntheticTrack(this.currentTrack.url, this.trackGeneration);
+    }
+    if (this.isMusicPlaying && this.bgMusicMedia && this.bgMusicMedia.paused) {
+      this.bgMusicMedia
+        .play()
+        .then(() => this.setMusicPlaybackBlocked(false))
+        .catch(() => {});
+    }
+    if (
+      this.bgMusicMedia &&
+      this.musicFxChannel &&
+      !this.musicCorsBlocked &&
+      (hasActiveWebAudioDsp(this.musicFx) || this.musicFxChannel.isMediaElementAttached(this.bgMusicMedia))
+    ) {
+      this.musicFxChannel.attachMediaElement(this.bgMusicMedia, this.currentTrack.url);
+      this.musicFxChannel.applySettings(this.musicFx);
+    }
+    if (
+      this.bgVideoEl &&
+      this.bgVideoUrl &&
+      !this.bgVideoCorsBlocked &&
+      this.bgVideoFxChannel &&
+      (hasActiveWebAudioDsp(this.bgVideoFx) || this.bgVideoFxChannel.isMediaElementAttached(this.bgVideoEl))
+    ) {
+      this.bgVideoFxChannel.attachMediaElement(this.bgVideoEl, this.bgVideoUrl);
+      this.bgVideoFxChannel.applySettings(this.bgVideoFx);
+    }
+    if (this.isDroneActive && !this.droneNodes) {
+      this.startDrone();
+    }
+    (Object.keys(this.ambientMix) as AmbientLayerId[]).forEach((layer) => {
+      if (this.ambientMix[layer] > 0.005 && !this.ambientLayerNodes[layer]) {
+        this.startAmbientLayer(layer, this.ambientMix[layer]);
+      }
+    });
+  }
+
   private attachAutoResume() {
     if (this.autoResumeAttached || typeof window === 'undefined') return;
     this.autoResumeAttached = true;
 
-    const handleFirstGesture = () => {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
+    const handleGesture = () => {
+      this.hasUserGesture = true;
+      this.configureMobileAudioSession();
+
+      if (this.ctx && this.ctx.state !== 'running') {
+        this.ctx
+          .resume()
+          .then(() => {
+            this.onContextResumed();
+          })
+          .catch(() => {});
+      } else if (this.ctx && this.ctx.state === 'running') {
+        this.onContextResumed();
       }
+
       if (this.bgMusicMedia && this.isMusicPlaying && this.bgMusicMedia.paused) {
-        this.bgMusicMedia.play().catch(() => {});
+        this.bgMusicMedia
+          .play()
+          .then(() => this.setMusicPlaybackBlocked(false))
+          .catch(() => {});
       }
-      if (this.bgVideoEl && this.bgVideoUrl && !this.bgVideoCorsBlocked) {
-        const hasVideoDsp =
-          this.bgVideoFx.reverbMix > 0 ||
-          this.bgVideoFx.bassBoostDb > 0 ||
-          this.bgVideoFx.eightDEnabled ||
-          Math.abs(this.bgVideoFx.pan) > 0;
-        if (hasVideoDsp && !this.ctx) {
-          this.init();
-        }
-        if (this.bgVideoFxChannel) {
-          this.bgVideoFxChannel.attachMediaElement(this.bgVideoEl, this.bgVideoUrl);
-          this.bgVideoFxChannel.applySettings(this.bgVideoFx);
-        }
-      }
-      if (this.isDroneActive && !this.droneNodes) {
-        this.startDrone();
-      }
-      (Object.keys(this.ambientMix) as AmbientLayerId[]).forEach((layer) => {
-        if (this.ambientMix[layer] > 0.005 && !this.ambientLayerNodes[layer]) {
-          this.startAmbientLayer(layer, this.ambientMix[layer]);
-        }
+
+      this.gestureCallbacks.forEach((cb) => {
+        try {
+          cb();
+        } catch {}
       });
     };
 
-    window.addEventListener('pointerdown', handleFirstGesture, { passive: true, capture: true });
-    window.addEventListener('keydown', handleFirstGesture, { passive: true, capture: true });
+    window.addEventListener('touchend', handleGesture, { passive: true, capture: true });
+    window.addEventListener('click', handleGesture, { passive: true, capture: true });
+    window.addEventListener('pointerdown', handleGesture, { passive: true, capture: true });
+    window.addEventListener('keydown', handleGesture, { passive: true, capture: true });
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.hasUserGesture) {
+          if (this.ctx && this.ctx.state !== 'running') {
+            this.ctx
+              .resume()
+              .then(() => this.onContextResumed())
+              .catch(() => {});
+          }
+          if (this.bgMusicMedia && this.isMusicPlaying && this.bgMusicMedia.paused) {
+            this.bgMusicMedia
+              .play()
+              .then(() => this.setMusicPlaybackBlocked(false))
+              .catch(() => {});
+          }
+        }
+      });
+    }
   }
 
-  public init() {
+  public init(fromGesture: boolean = false) {
     this.attachAutoResume();
+    if (fromGesture) {
+      this.hasUserGesture = true;
+      this.configureMobileAudioSession();
+    }
     if (!this.ctx) {
       try {
         const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -213,8 +322,13 @@ class SoundEngine {
       }
     }
     this.ensureFxChannels();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    if (this.ctx && this.ctx.state !== 'running') {
+      this.ctx
+        .resume()
+        .then(() => {
+          this.onContextResumed();
+        })
+        .catch(() => {});
     }
   }
 
@@ -336,13 +450,30 @@ class SoundEngine {
     }
 
     if (!this.ctx) {
-      this.init();
+      this.init(false);
       if (!this.ctx) return;
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+
+    if (this.ctx.state !== 'running') {
+      if (!this.hasUserGesture) {
+        return;
+      }
+      this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx?.state === 'running' && !this.isClockMuted && this.clockVolume > 0.001 && this.soundType !== 'none') {
+            this.dispatchCurrentTick();
+          }
+        })
+        .catch(() => {});
+      return;
     }
 
+    this.dispatchCurrentTick();
+  }
+
+  private dispatchCurrentTick() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
     try {
       switch (this.soundType) {
         case 'doomsday':
@@ -692,10 +823,10 @@ class SoundEngine {
 
     const startNow = async () => {
       if (!this.ctx) return;
-      if (this.ctx.state === 'suspended') {
+      if (this.ctx.state !== 'running') {
         try { await this.ctx.resume(); } catch {}
       }
-      if (!this.ctx || this.ambientMix[layer] <= 0.005 || this.ambientLayerNodes[layer]) return;
+      if (!this.ctx || this.ctx.state !== 'running' || this.ambientMix[layer] <= 0.005 || this.ambientLayerNodes[layer]) return;
 
       const now = this.ctx.currentTime;
       const master = this.ctx.createGain();
@@ -889,8 +1020,11 @@ class SoundEngine {
   }
 
   public playPomodoroAlert(sound: PomodoroAlertSound = 'bowl', volume: number = 0.8) {
-    this.init();
+    this.init(this.hasUserGesture);
     if (!this.ctx) return;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+    }
 
     const vol = Math.max(0.05, Math.min(1, volume));
     this.duckMusicTemporarily(2400);
@@ -1007,8 +1141,11 @@ class SoundEngine {
   }
 
   public playCozyBell(kind: 'focus_end' | 'break_end' = 'focus_end') {
-    this.init();
+    this.init(this.hasUserGesture);
     if (!this.ctx) return;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+    }
     if (this.isClockMuted && this.isMusicMuted) return;
 
     this.duckMusicTemporarily(2400);
@@ -1073,15 +1210,23 @@ class SoundEngine {
   public setMusicFx(fx: AudioFxSettings, fromInteraction: boolean = false) {
     this.musicFx = fx;
     if (fromInteraction || this.isMusicPlaying) {
-      this.init();
+      this.init(fromInteraction);
     } else {
       this.ensureFxChannels();
     }
-    this.musicFxChannel?.applySettings(fx);
 
     if (this.bgMusicMedia) {
       applyMediaSpeedAndPitch(this.bgMusicMedia, fx.speed, fx.preservePitch);
+      if (
+        this.ctx?.state === 'running' &&
+        this.musicFxChannel &&
+        !this.musicCorsBlocked &&
+        (hasActiveWebAudioDsp(fx) || this.musicFxChannel.isMediaElementAttached(this.bgMusicMedia))
+      ) {
+        this.musicFxChannel.attachMediaElement(this.bgMusicMedia, this.currentTrack.url);
+      }
     }
+    this.musicFxChannel?.applySettings(fx);
 
     if (this.synthMusicNodes && this.ctx) {
       const now = this.ctx.currentTime;
@@ -1111,13 +1256,19 @@ class SoundEngine {
   public setBgVideoFx(fx: AudioFxSettings, fromInteraction: boolean = false) {
     this.bgVideoFx = fx;
     if (fromInteraction) {
-      this.init();
+      this.init(true);
     } else {
       this.ensureFxChannels();
     }
     if (this.bgVideoEl) {
       applyMediaSpeedAndPitch(this.bgVideoEl, fx.speed, fx.preservePitch);
-      if (this.bgVideoFxChannel && this.bgVideoUrl && !this.bgVideoCorsBlocked) {
+      if (
+        this.ctx?.state === 'running' &&
+        this.bgVideoFxChannel &&
+        this.bgVideoUrl &&
+        !this.bgVideoCorsBlocked &&
+        (hasActiveWebAudioDsp(fx) || this.bgVideoFxChannel.isMediaElementAttached(this.bgVideoEl))
+      ) {
         this.bgVideoFxChannel.attachMediaElement(this.bgVideoEl, this.bgVideoUrl);
       }
     }
@@ -1141,7 +1292,12 @@ class SoundEngine {
     this.bgVideoCorsBlocked = Boolean(url && isNonCorsUrl(url));
     applyMediaSpeedAndPitch(videoEl, this.bgVideoFx.speed, this.bgVideoFx.preservePitch);
 
-    if (this.ctx) {
+    // Only route HTML5 video audio through Web Audio when DSP FX are actually enabled and AudioContext is running;
+    // otherwise mobile Safari/Chrome can mute or stall <video> via a suspended MediaElementAudioSourceNode.
+    const needsDsp =
+      hasActiveWebAudioDsp(this.bgVideoFx) || Boolean(this.bgVideoFxChannel?.isMediaElementAttached(videoEl));
+
+    if (this.ctx && this.ctx.state === 'running' && needsDsp) {
       this.ensureFxChannels();
       if (this.bgVideoFxChannel && url && !this.bgVideoCorsBlocked) {
         this.bgVideoFxChannel.attachMediaElement(videoEl, url);
@@ -1171,6 +1327,21 @@ class SoundEngine {
     return this.isMusicPlaying;
   }
 
+  private mountHiddenMediaElement(el: HTMLMediaElement) {
+    if (typeof document === 'undefined' || !document.body) return;
+    el.style.position = 'fixed';
+    el.style.right = '0';
+    el.style.bottom = '0';
+    el.style.width = '1px';
+    el.style.height = '1px';
+    el.style.opacity = '0.001';
+    el.style.pointerEvents = 'none';
+    el.style.zIndex = '-1';
+    if (!el.parentNode) {
+      document.body.appendChild(el);
+    }
+  }
+
   private createPlayableMusicMedia(
     url: string,
     preferVideo: boolean,
@@ -1181,34 +1352,58 @@ class SoundEngine {
     if (allowCors) {
       media.crossOrigin = 'anonymous';
     }
+    media.preload = 'auto';
     media.src = url;
     media.loop = true;
     media.volume = this.musicVolume;
     media.muted = this.isMusicMuted;
     if (preferVideo && media instanceof HTMLVideoElement) {
       media.playsInline = true;
-      media.style.display = 'none';
+      media.setAttribute('playsinline', '');
+      media.setAttribute('webkit-playsinline', '');
+      this.mountHiddenMediaElement(media);
     }
     applyMediaSpeedAndPitch(media, this.musicFx.speed, this.musicFx.preservePitch);
 
     media.addEventListener('loadedmetadata', () => {
       if (this.bgMusicMedia !== media || generation !== this.trackGeneration) return;
-      if (this.musicFxChannel && !this.musicCorsBlocked) {
+      if (
+        this.ctx?.state === 'running' &&
+        this.musicFxChannel &&
+        !this.musicCorsBlocked &&
+        (hasActiveWebAudioDsp(this.musicFx) || this.musicFxChannel.isMediaElementAttached(media))
+      ) {
         this.musicFxChannel.attachMediaElement(media, url);
         this.musicFxChannel.applySettings(this.musicFx);
       }
       applyMediaSpeedAndPitch(media, this.musicFx.speed, this.musicFx.preservePitch);
     });
 
+    media.addEventListener('playing', () => {
+      if (this.bgMusicMedia === media && generation === this.trackGeneration) {
+        this.setMusicPlaybackBlocked(false);
+      }
+    });
+
     media.addEventListener('error', () => {
       if (this.bgMusicMedia !== media || generation !== this.trackGeneration) return;
-      if (allowCors && media.readyState === 0) {
+      if (allowCors) {
         markNonCorsUrl(url);
         this.musicCorsBlocked = true;
         this.musicFxChannel?.disconnectCurrentMediaSource();
         const fallback = this.createPlayableMusicMedia(url, false, false, generation);
+        try {
+          media.remove();
+        } catch {}
         this.bgMusicMedia = fallback;
-        fallback.play().catch(() => {});
+        fallback
+          .play()
+          .then(() => this.setMusicPlaybackBlocked(false))
+          .catch((err) => {
+            if ((err as { name?: string })?.name === 'NotAllowedError') {
+              this.setMusicPlaybackBlocked(true);
+            }
+          });
       }
     });
 
@@ -1222,7 +1417,8 @@ class SoundEngine {
     this.trackGeneration += 1;
     const generation = this.trackGeneration;
     this.musicCorsBlocked = false;
-    this.init();
+    this.setMusicPlaybackBlocked(false);
+    this.init(this.hasUserGesture);
 
     if (track.url.startsWith('synthetic:')) {
       void this.startSyntheticTrack(track.url, generation);
@@ -1244,23 +1440,46 @@ class SoundEngine {
           generation
         );
         this.bgMusicMedia = media;
-        media.play().catch(err => {
-          if (track.isVideo && this.bgMusicMedia === media && generation === this.trackGeneration) {
-            console.warn('Video audio playback failed, attempting audio fallback:', err);
-            try {
-              const fallbackAudio = this.createPlayableMusicMedia(
-                track.url,
-                false,
-                !isSameOriginOrBlobUrl(track.url) && !isNonCorsUrl(track.url),
-                generation
-              );
-              this.bgMusicMedia = fallbackAudio;
-              fallbackAudio.play().catch(() => {});
-            } catch {}
-          } else {
-            console.warn('Audio play failed:', err);
-          }
-        });
+        media
+          .play()
+          .then(() => {
+            if (this.bgMusicMedia === media && generation === this.trackGeneration) {
+              this.setMusicPlaybackBlocked(false);
+            }
+          })
+          .catch(err => {
+            const errName = (err as { name?: string })?.name;
+            if (errName === 'NotAllowedError') {
+              // Autoplay blocked by mobile policy; keep media element intact for instant gesture resume
+              this.setMusicPlaybackBlocked(true);
+              return;
+            }
+            if (track.isVideo && this.bgMusicMedia === media && generation === this.trackGeneration) {
+              console.warn('Video audio playback failed, attempting audio fallback:', err);
+              try {
+                try {
+                  media.remove();
+                } catch {}
+                const fallbackAudio = this.createPlayableMusicMedia(
+                  track.url,
+                  false,
+                  !isSameOriginOrBlobUrl(track.url) && !isNonCorsUrl(track.url),
+                  generation
+                );
+                this.bgMusicMedia = fallbackAudio;
+                fallbackAudio
+                  .play()
+                  .then(() => this.setMusicPlaybackBlocked(false))
+                  .catch((fallbackErr) => {
+                    if ((fallbackErr as { name?: string })?.name === 'NotAllowedError') {
+                      this.setMusicPlaybackBlocked(true);
+                    }
+                  });
+              } catch {}
+            } else {
+              console.warn('Audio play failed:', err);
+            }
+          });
       } catch (e) {
         console.warn('Failed to start media track:', e);
       }
@@ -1283,12 +1502,16 @@ class SoundEngine {
   }
 
   private stopMusic() {
+    this.setMusicPlaybackBlocked(false);
     this.musicFxChannel?.disconnectCurrentMediaSource();
     if (this.bgMusicMedia) {
       try {
         this.bgMusicMedia.pause();
         this.bgMusicMedia.currentTime = 0;
         this.bgMusicMedia.removeAttribute('src');
+        if (this.bgMusicMedia.parentNode) {
+          this.bgMusicMedia.parentNode.removeChild(this.bgMusicMedia);
+        }
         this.bgMusicMedia = null;
       } catch {}
     }
@@ -1315,14 +1538,17 @@ class SoundEngine {
 
   private async startSyntheticTrack(type: string, generation: number) {
     if (!this.ctx) return;
-    if (this.ctx.state === 'suspended') {
+    this.configureMobileAudioSession();
+    if (this.ctx.state !== 'running') {
       try {
         await this.ctx.resume();
       } catch {}
     }
 
-    // Abort if paused, unmounted, or superseded while waiting for AudioContext.resume()
-    if (!this.ctx || generation !== this.trackGeneration || !this.isMusicPlaying) return;
+    // Abort if paused, unmounted, superseded, or still suspended (gesture handler will start it on unlock)
+    if (!this.ctx || this.ctx.state !== 'running' || generation !== this.trackGeneration || !this.isMusicPlaying) {
+      return;
+    }
 
     this.ensureFxChannels();
     const now = this.ctx.currentTime;
@@ -1441,8 +1667,19 @@ class SoundEngine {
   }
 
   private startDrone() {
-    this.init();
+    this.init(this.hasUserGesture);
     if (!this.ctx || this.droneNodes) return;
+    if (this.ctx.state !== 'running') {
+      this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx?.state === 'running' && this.isDroneActive && !this.droneNodes) {
+            this.startDrone();
+          }
+        })
+        .catch(() => {});
+      return;
+    }
     try {
       const now = this.ctx.currentTime;
       const droneGain = this.ctx.createGain();
@@ -1672,8 +1909,7 @@ class SoundEngine {
   // Soft crystalline micro-shimmer on element hover
   public playUiHover() {
     if (this.isClockMuted || this.clockVolume <= 0.001) return;
-    this.init();
-    if (!this.ctx) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
     try {
       const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();

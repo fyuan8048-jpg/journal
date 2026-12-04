@@ -32,6 +32,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { get, set as idbSet, del as idbDel } from 'idb-keyval';
 import { parseMediaUrl, fetchLinkMetadata, type ParsedMedia } from '../utils/mediaUrlParser';
+import { createLiveObjectUrl, isLiveBlobUrl } from '../utils/mediaStorage';
 import { AudioFxControls } from './AudioFxControls';
 
 interface SoundManagerModalProps {
@@ -169,9 +170,12 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
       return;
     }
 
-    const objectUrl = URL.createObjectURL(file);
+    const objectUrl = createLiveObjectUrl(file);
     const soundName = file.name.replace(/\.[^/.]+$/, '');
     const trackId = `custom_tick_${Date.now()}`;
+
+    soundEngine.init(true);
+    handleMatchAsClockSound(objectUrl, soundName);
 
     try {
       await idbSet(`media_blob_${trackId}`, file);
@@ -193,7 +197,6 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
       localStorage.setItem(STORAGE_KEY_CUSTOM_TRACKS, JSON.stringify(updated.map(t => ({ ...t, url: '' }))));
     } catch {}
 
-    handleMatchAsClockSound(objectUrl, soundName);
     setError('');
   };
 
@@ -209,7 +212,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
               try {
                 const blob = await get(`media_blob_${t.id}`);
                 if (blob instanceof Blob) {
-                  return { ...t, url: URL.createObjectURL(blob) };
+                  return { ...t, url: createLiveObjectUrl(blob) };
                 }
               } catch {}
             }
@@ -227,13 +230,20 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   const allTracks = [...BUILTIN_MUSIC_TRACKS, ...customTracks];
 
   const handleSelectTrack = async (track: MusicTrack) => {
+    soundEngine.init(true);
     onAudioInteraction?.();
     let playable = track;
-    if (track.isCustom && !track.isYouTube && !track.isSpotify && !track.url.startsWith('synthetic:') && (!track.url || track.url.startsWith('blob:'))) {
+    const needsBlobHydration =
+      track.isCustom &&
+      !track.isYouTube &&
+      !track.isSpotify &&
+      !track.url.startsWith('synthetic:') &&
+      (!track.url || (track.url.startsWith('blob:') && !isLiveBlobUrl(track.url)));
+    if (needsBlobHydration) {
       try {
         const blob = await get(`media_blob_${track.id}`);
         if (blob instanceof Blob) {
-          playable = { ...track, url: URL.createObjectURL(blob) };
+          playable = { ...track, url: createLiveObjectUrl(blob) };
           setCustomTracks(prev => prev.map(item => (item.id === track.id ? playable : item)));
         }
       } catch {}
@@ -246,6 +256,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   };
 
   const handleTogglePlay = async () => {
+    soundEngine.init(true);
     onAudioInteraction?.();
     const next = !isMusicPlaying;
     if (!next) {
@@ -256,11 +267,17 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
     }
 
     let playable = currentTrack;
-    if (currentTrack.isCustom && !currentTrack.isYouTube && !currentTrack.isSpotify && !currentTrack.url.startsWith('synthetic:') && (!currentTrack.url || currentTrack.url.startsWith('blob:'))) {
+    const needsBlobHydration =
+      currentTrack.isCustom &&
+      !currentTrack.isYouTube &&
+      !currentTrack.isSpotify &&
+      !currentTrack.url.startsWith('synthetic:') &&
+      (!currentTrack.url || (currentTrack.url.startsWith('blob:') && !isLiveBlobUrl(currentTrack.url)));
+    if (needsBlobHydration) {
       try {
         const blob = await get(`media_blob_${currentTrack.id}`);
         if (blob instanceof Blob) {
-          playable = { ...currentTrack, url: URL.createObjectURL(blob) };
+          playable = { ...currentTrack, url: createLiveObjectUrl(blob) };
           setCurrentTrack(playable);
         }
       } catch {}
@@ -357,7 +374,7 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
       return;
     }
 
-    const objectUrl = URL.createObjectURL(file);
+    const objectUrl = createLiveObjectUrl(file);
     const trackId = `custom_media_${Date.now()}`;
     const newTrack: MusicTrack = {
       id: trackId,
@@ -371,12 +388,9 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
       fileType: file.type,
     };
 
-    // Store binary in IndexedDB for persistence across restarts
-    try {
-      await idbSet(`media_blob_${trackId}`, file);
-    } catch (err) {
-      console.warn('Failed to store media blob in IndexedDB:', err);
-    }
+    // Start playback synchronously inside the file picker event before awaiting IndexedDB
+    soundEngine.init(true);
+    void handleSelectTrack(newTrack);
 
     const updated = [newTrack, ...customTracks];
     setCustomTracks(updated);
@@ -384,9 +398,14 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
     try {
       localStorage.setItem(STORAGE_KEY_CUSTOM_TRACKS, JSON.stringify(updated.map(t => ({ ...t, url: '' }))));
     } catch {}
-
-    handleSelectTrack(newTrack);
     setError('');
+
+    // Store binary in IndexedDB for persistence across restarts
+    try {
+      await idbSet(`media_blob_${trackId}`, file);
+    } catch (err) {
+      console.warn('Failed to store media blob in IndexedDB:', err);
+    }
   };
 
   const handleDeleteCustomTrack = async (trackId: string) => {
@@ -403,7 +422,8 @@ export const SoundManagerModal: React.FC<SoundManagerModalProps> = ({
   const handleUploadCustomTick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const objectUrl = URL.createObjectURL(file);
+    soundEngine.init(true);
+    const objectUrl = createLiveObjectUrl(file);
     soundEngine.setCustomTickAudio(objectUrl);
     setSoundType('custom');
     persistTickType('custom');

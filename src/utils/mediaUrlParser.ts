@@ -244,6 +244,10 @@ export function buildYouTubeEmbedUrl(
 ): string {
   const { autoplay = true, mute = false, controls = false, loop = true, isLive = false } = options;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const isCoarseOrNarrow =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 768px), (pointer: coarse)').matches;
   const params = new URLSearchParams({
     enablejsapi: '1',
     autoplay: autoplay ? '1' : '0',
@@ -251,12 +255,13 @@ export function buildYouTubeEmbedUrl(
     controls: controls ? '1' : '0',
     playsinline: '1',
     rel: '0',
-    showinfo: '0',
     modestbranding: '1',
     iv_load_policy: '3',
-    vq: 'hd2160',      // Request 4K / 2160p or highest available resolution
-    hd: '1',           // Enable HD mode
   });
+  if (!isCoarseOrNarrow) {
+    params.set('vq', 'hd2160');
+    params.set('hd', '1');
+  }
 
   if (loop && !isLive) {
     params.set('loop', '1');

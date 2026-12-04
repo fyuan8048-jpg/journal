@@ -43,6 +43,7 @@ import {
   sanitizeProfileForFirestore,
   restoreImagesFromStorage,
   deleteImageBlob,
+  getMediaBlobUrl,
 } from '../utils/mediaStorage';
 import {
   syncDriveProxySession,
@@ -335,6 +336,100 @@ const DEFAULT_GUEST: UserProfile = {
   }
 };
 
+async function hydrateProfilePreferencesMedia(
+  prefs: UserProfile['preferences']
+): Promise<UserProfile['preferences']> {
+  let restoredImages = prefs.customImages || [];
+  if (restoredImages.length > 0) {
+    restoredImages = await restoreImagesFromStorage(restoredImages);
+  }
+
+  let activeUrl = prefs.activeCustomImageUrl;
+  const activeId = prefs.activeCustomImageId;
+  let isVideo = prefs.activeCustomMediaIsVideo;
+  let isYouTube = prefs.activeCustomMediaIsYouTube;
+  let youTubeId = prefs.activeCustomMediaYouTubeId;
+  if (activeId || activeUrl) {
+    const matched = restoredImages.find(
+      (i) =>
+        (activeId && i.id === activeId) ||
+        (activeUrl && (i.id === activeUrl || i.storageKey === activeUrl || i.url === activeUrl))
+    );
+    if (matched) {
+      activeUrl = matched.url;
+      if (matched.isVideo !== undefined) isVideo = matched.isVideo;
+      if (matched.isYouTube !== undefined) isYouTube = matched.isYouTube;
+      if (matched.youTubeId) youTubeId = matched.youTubeId;
+    }
+  }
+
+  let pomoUrl = prefs.pomodoroCustomImageUrl;
+  const pomoId = prefs.pomodoroCustomImageId;
+  let pomoIsVideo = prefs.pomodoroCustomMediaIsVideo;
+  let pomoIsYouTube = prefs.pomodoroCustomMediaIsYouTube;
+  let pomoYouTubeId = prefs.pomodoroCustomMediaYouTubeId;
+  if (pomoId || pomoUrl) {
+    const matchedPomo = restoredImages.find(
+      (i) =>
+        (pomoId && i.id === pomoId) ||
+        (pomoUrl && (i.id === pomoUrl || i.storageKey === pomoUrl || i.url === pomoUrl))
+    );
+    if (matchedPomo) {
+      pomoUrl = matchedPomo.url;
+      if (matchedPomo.isVideo !== undefined) pomoIsVideo = matchedPomo.isVideo;
+      if (matchedPomo.isYouTube !== undefined) pomoIsYouTube = matchedPomo.isYouTube;
+      if (matchedPomo.youTubeId) pomoYouTubeId = matchedPomo.youTubeId;
+    }
+  }
+
+  const hydratePlaylist = (pl: BackgroundPlaylistConfig | undefined) => {
+    if (!pl?.items?.length) return pl;
+    return {
+      ...pl,
+      items: pl.items.map((item) => {
+        if (!item.customMediaId) return item;
+        const matched = restoredImages.find((i) => i.id === item.customMediaId);
+        return matched?.url ? { ...item, url: matched.url } : item;
+      }),
+    };
+  };
+
+  let restoredTracks = prefs.customMusicTracks;
+  if (restoredTracks?.length) {
+    restoredTracks = await Promise.all(
+      restoredTracks.map(async (track) => {
+        if (
+          track.isCustom &&
+          !track.isYouTube &&
+          !track.isSpotify &&
+          !track.url?.startsWith('synthetic:') &&
+          (!track.url || track.url.startsWith('blob:'))
+        ) {
+          const blobUrl = await getMediaBlobUrl(`media_blob_${track.id}`);
+          if (blobUrl) return { ...track, url: blobUrl };
+        }
+        return track;
+      })
+    );
+  }
+
+  return {
+    ...prefs,
+    customImages: restoredImages,
+    activeCustomImageUrl: activeUrl,
+    activeCustomMediaIsVideo: isVideo,
+    activeCustomMediaIsYouTube: isYouTube,
+    activeCustomMediaYouTubeId: youTubeId,
+    pomodoroCustomImageUrl: pomoUrl,
+    pomodoroCustomMediaIsVideo: pomoIsVideo,
+    pomodoroCustomMediaIsYouTube: pomoIsYouTube,
+    pomodoroCustomMediaYouTubeId: pomoYouTubeId,
+    bgPlaylist: hydratePlaylist(prefs.bgPlaylist),
+    pomodoroBgPlaylist: hydratePlaylist(prefs.pomodoroBgPlaylist),
+    customMusicTracks: restoredTracks,
+  };
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -383,75 +478,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Re-hydrate local IndexedDB media (wallpapers, videos & loop playlists) on initial load
+  // Re-hydrate local IndexedDB media (wallpapers, videos, loop playlists & music tracks) on initial load
   useEffect(() => {
     const hydrateMediaOnMount = async () => {
       try {
-        if (currentUser?.preferences?.customImages?.length) {
-          const restored = await restoreImagesFromStorage(currentUser.preferences.customImages);
-          let activeUrl = currentUser.preferences.activeCustomImageUrl;
-          const activeId = currentUser.preferences.activeCustomImageId;
-          let isVideo = currentUser.preferences.activeCustomMediaIsVideo;
-          let isYouTube = currentUser.preferences.activeCustomMediaIsYouTube;
-          let youTubeId = currentUser.preferences.activeCustomMediaYouTubeId;
-          if (activeId || activeUrl) {
-            const matched = restored.find(
-              i => (activeId && i.id === activeId) ||
-                   (activeUrl && (i.id === activeUrl || i.storageKey === activeUrl || i.url === activeUrl))
-            );
-            if (matched) {
-              activeUrl = matched.url;
-              if (matched.isVideo !== undefined) isVideo = matched.isVideo;
-              if (matched.isYouTube !== undefined) isYouTube = matched.isYouTube;
-              if (matched.youTubeId) youTubeId = matched.youTubeId;
-            }
-          }
-          let pomoUrl = currentUser.preferences.pomodoroCustomImageUrl;
-          const pomoId = currentUser.preferences.pomodoroCustomImageId;
-          let pomoIsVideo = currentUser.preferences.pomodoroCustomMediaIsVideo;
-          let pomoIsYouTube = currentUser.preferences.pomodoroCustomMediaIsYouTube;
-          let pomoYouTubeId = currentUser.preferences.pomodoroCustomMediaYouTubeId;
-          if (pomoId || pomoUrl) {
-            const matchedPomo = restored.find(
-              i => (pomoId && i.id === pomoId) ||
-                   (pomoUrl && (i.id === pomoUrl || i.storageKey === pomoUrl || i.url === pomoUrl))
-            );
-            if (matchedPomo) {
-              pomoUrl = matchedPomo.url;
-              if (matchedPomo.isVideo !== undefined) pomoIsVideo = matchedPomo.isVideo;
-              if (matchedPomo.isYouTube !== undefined) pomoIsYouTube = matchedPomo.isYouTube;
-              if (matchedPomo.youTubeId) pomoYouTubeId = matchedPomo.youTubeId;
-            }
-          }
-
-          const hydratePlaylist = (pl: BackgroundPlaylistConfig | undefined) => {
-            if (!pl?.items?.length) return pl;
-            return {
-              ...pl,
-              items: pl.items.map((item) => {
-                if (!item.customMediaId) return item;
-                const matched = restored.find((i) => i.id === item.customMediaId);
-                return matched?.url ? { ...item, url: matched.url } : item;
-              }),
-            };
-          };
-
-          setCurrentUser(prev => ({
+        if (
+          currentUser?.preferences?.customImages?.length ||
+          currentUser?.preferences?.customMusicTracks?.length
+        ) {
+          const hydratedPrefs = await hydrateProfilePreferencesMedia(currentUser.preferences);
+          setCurrentUser((prev) => ({
             ...prev,
             preferences: {
               ...prev.preferences,
-              customImages: restored,
-              activeCustomImageUrl: activeUrl,
-              activeCustomMediaIsVideo: isVideo,
-              activeCustomMediaIsYouTube: isYouTube,
-              activeCustomMediaYouTubeId: youTubeId,
-              pomodoroCustomImageUrl: pomoUrl,
-              pomodoroCustomMediaIsVideo: pomoIsVideo,
-              pomodoroCustomMediaIsYouTube: pomoIsYouTube,
-              pomodoroCustomMediaYouTubeId: pomoYouTubeId,
-              bgPlaylist: hydratePlaylist(prev.preferences.bgPlaylist),
-              pomodoroBgPlaylist: hydratePlaylist(prev.preferences.pomodoroBgPlaylist),
-            }
+              ...hydratedPrefs,
+            },
           }));
         }
       } catch (err) {
@@ -504,24 +545,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const docSnap = await getDoc(docRef);
           if (docSnap.exists()) {
             const profile = docSnap.data() as UserProfile;
-            if (profile.preferences?.customImages) {
-              profile.preferences.customImages = await restoreImagesFromStorage(profile.preferences.customImages);
-              if (profile.preferences.activeCustomImageUrl) {
-                const activeImg = profile.preferences.customImages.find(
-                  i => i.id === profile.preferences.activeCustomImageUrl || i.storageKey === profile.preferences.activeCustomImageUrl || i.url === profile.preferences.activeCustomImageUrl
-                );
-                if (activeImg) {
-                  profile.preferences.activeCustomImageUrl = activeImg.url;
-                }
-              }
-              if (profile.preferences.pomodoroCustomImageUrl) {
-                const pomoImg = profile.preferences.customImages.find(
-                  i => i.id === profile.preferences.pomodoroCustomImageUrl || i.storageKey === profile.preferences.pomodoroCustomImageUrl || i.url === profile.preferences.pomodoroCustomImageUrl
-                );
-                if (pomoImg) {
-                  profile.preferences.pomodoroCustomImageUrl = pomoImg.url;
-                }
-              }
+            if (profile.preferences) {
+              profile.preferences = await hydrateProfilePreferencesMedia(profile.preferences);
             }
             const guestSnapshot = pendingGuestMergeRef.current;
             if (guestSnapshot) {
@@ -615,24 +640,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const docSnap = await getDoc(docRef);
             if (docSnap.exists()) {
               const profile = docSnap.data() as UserProfile;
-              if (profile.preferences?.customImages) {
-                profile.preferences.customImages = await restoreImagesFromStorage(profile.preferences.customImages);
-                if (profile.preferences.activeCustomImageUrl) {
-                  const activeImg = profile.preferences.customImages.find(
-                    i => i.id === profile.preferences.activeCustomImageUrl || i.storageKey === profile.preferences.activeCustomImageUrl || i.url === profile.preferences.activeCustomImageUrl
-                  );
-                  if (activeImg) {
-                    profile.preferences.activeCustomImageUrl = activeImg.url;
-                  }
-                }
-                if (profile.preferences.pomodoroCustomImageUrl) {
-                  const pomoImg = profile.preferences.customImages.find(
-                    i => i.id === profile.preferences.pomodoroCustomImageUrl || i.storageKey === profile.preferences.pomodoroCustomImageUrl || i.url === profile.preferences.pomodoroCustomImageUrl
-                  );
-                  if (pomoImg) {
-                    profile.preferences.pomodoroCustomImageUrl = pomoImg.url;
-                  }
-                }
+              if (profile.preferences) {
+                profile.preferences = await hydrateProfilePreferencesMedia(profile.preferences);
               }
               setCurrentUser(profile);
             } else {
@@ -869,24 +878,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setCurrentUser(newUser);
         } else {
           const profile = docSnap.data() as UserProfile;
-          if (profile.preferences?.customImages) {
-            profile.preferences.customImages = await restoreImagesFromStorage(profile.preferences.customImages);
-            if (profile.preferences.activeCustomImageUrl) {
-              const activeImg = profile.preferences.customImages.find(
-                i => i.id === profile.preferences.activeCustomImageUrl || i.storageKey === profile.preferences.activeCustomImageUrl || i.url === profile.preferences.activeCustomImageUrl
-              );
-              if (activeImg) {
-                profile.preferences.activeCustomImageUrl = activeImg.url;
-              }
-            }
-            if (profile.preferences.pomodoroCustomImageUrl) {
-              const pomoImg = profile.preferences.customImages.find(
-                i => i.id === profile.preferences.pomodoroCustomImageUrl || i.storageKey === profile.preferences.pomodoroCustomImageUrl || i.url === profile.preferences.pomodoroCustomImageUrl
-              );
-              if (pomoImg) {
-                profile.preferences.pomodoroCustomImageUrl = pomoImg.url;
-              }
-            }
+          if (profile.preferences) {
+            profile.preferences = await hydrateProfilePreferencesMedia(profile.preferences);
           }
           setCurrentUser(profile);
         }

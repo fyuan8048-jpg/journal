@@ -4,6 +4,22 @@
 import { get, set as idbSet, del as idbDel } from 'idb-keyval';
 import type { UserCustomImage, UserProfile } from '../context/AuthContext';
 
+const liveSessionBlobUrls = new Set<string>();
+
+/**
+ * Creates a blob: object URL and registers it as live in the current browser session
+ * so click handlers can play local media synchronously without unnecessary IndexedDB awaits.
+ */
+export function createLiveObjectUrl(blob: Blob): string {
+  const url = URL.createObjectURL(blob);
+  liveSessionBlobUrls.add(url);
+  return url;
+}
+
+export function isLiveBlobUrl(url?: string): boolean {
+  return Boolean(url && url.startsWith('blob:') && liveSessionBlobUrls.has(url));
+}
+
 /**
  * Compresses an uploaded image file down to max 1920x1080 with WebP/JPEG compression.
  * Reduces 5-10MB photos down to ~150-300KB for instant, buttery-smooth 60fps rendering.
@@ -166,7 +182,7 @@ export async function getMediaBlobUrl(key: string): Promise<string | null> {
       blob = await get<Blob>(`media_blob_${key}`) || await get<Blob>(`img_blob_${key}`);
     }
     if (blob instanceof Blob) {
-      return URL.createObjectURL(blob);
+      return createLiveObjectUrl(blob);
     }
   } catch (e) {
     console.warn('Failed to retrieve blob from IndexedDB for key:', key, e);
@@ -206,7 +222,7 @@ export async function getFileHandleUrl(idOrKey: string): Promise<string | null> 
       if (perm !== 'granted') return null;
     }
     const file = await handle.getFile();
-    return URL.createObjectURL(file);
+    return createLiveObjectUrl(file);
   } catch {
     return null;
   }
@@ -227,7 +243,7 @@ export async function requestFileHandleUrl(id: string): Promise<string | null> {
       if (perm !== 'granted') return null;
     }
     const file = await handle.getFile();
-    return URL.createObjectURL(file);
+    return createLiveObjectUrl(file);
   } catch {
     return null;
   }
@@ -364,6 +380,18 @@ export function sanitizeProfileForFirestore(profile: UserProfile): UserProfile {
   }
   if (sanitized.preferences?.pomodoroBgPlaylist) {
     sanitized.preferences.pomodoroBgPlaylist = sanitizePlaylist(sanitized.preferences.pomodoroBgPlaylist);
+  }
+
+  if (sanitized.preferences?.customMusicTracks) {
+    sanitized.preferences.customMusicTracks = sanitized.preferences.customMusicTracks.map((track) => {
+      if (
+        track.url &&
+        ((track.url.startsWith('data:') && track.url.length > 30000) || track.url.startsWith('blob:'))
+      ) {
+        return { ...track, url: '' };
+      }
+      return track;
+    });
   }
 
   return sanitized;

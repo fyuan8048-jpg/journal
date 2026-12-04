@@ -9,6 +9,7 @@ export interface BackgroundItem {
   description: string;
   isVideo?: boolean;
   videoUrl?: string;
+  fallbackVideoUrl?: string;
   isYouTube?: boolean;
   youTubeId?: string;
   palette: {
@@ -261,6 +262,7 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     category: 'doom',
     isVideo: true,
     videoUrl: 'https://upload.wikimedia.org/wikipedia/commons/d/df/Aurora_borealis_timelapse.webm',
+    fallbackVideoUrl: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/d/df/Aurora_borealis_timelapse.webm/Aurora_borealis_timelapse.webm.360p.mpeg4.mov',
     imageUrl: makeUnsplashUrl('photo-1519074069444-1ba4fff66d16'),
     artistCredit: 'Latverian Sorcery Vault',
     description: 'Pulsing arcane emerald aurora energy radiating across Castle Doomstadt.',
@@ -272,6 +274,7 @@ export const CURATED_BACKGROUNDS: BackgroundItem[] = [
     category: 'marvel',
     isVideo: true,
     videoUrl: 'https://upload.wikimedia.org/wikipedia/commons/9/9e/Carina_Nebula_Webb_vs_Hubble_%28SVS31197_-_carina_nebula_720p30%29.webm',
+    fallbackVideoUrl: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/9/9e/Carina_Nebula_Webb_vs_Hubble_%28SVS31197_-_carina_nebula_720p30%29.webm/Carina_Nebula_Webb_vs_Hubble_%28SVS31197_-_carina_nebula_720p30%29.webm.360p.mpeg4.mov',
     imageUrl: makeUnsplashUrl('photo-1506703719100-a0f3a48c0f86'),
     artistCredit: 'Cosmic Observation Post',
     description: 'Drifting interstellar cosmic nebula and stellar tides preceding a multiversal incursion.',

@@ -55,7 +55,8 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   return (
     <div
       onTouchStart={() => onHudHoverChange?.(true)}
-      className={`sm:hidden fixed bottom-3 inset-x-3 z-40 pb-[env(safe-area-inset-bottom)] flex justify-center transition-all duration-500 motion-reduce:transition-none ${
+      onTouchEnd={() => onHudHoverChange?.(false)}
+      className={`sm:hidden fixed bottom-3 inset-x-3 z-40 transform-gpu pb-[env(safe-area-inset-bottom)] flex justify-center transition-all duration-500 motion-reduce:transition-none ${
         isHudVisible
           ? 'opacity-100 translate-y-0 pointer-events-auto'
           : 'opacity-0 translate-y-3 pointer-events-none'

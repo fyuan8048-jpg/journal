@@ -24,7 +24,7 @@ import { CURATED_BACKGROUNDS, type BackgroundItem, type UserInterest, getDailyBa
 import { useAuth, type UserCustomImage } from '../context/AuthContext';
 import { soundEngine } from '../audio/soundEngine';
 import { fetchArtworksForCountdown, fetchArtworksFromWeb } from '../utils/artworkFetcher';
-import { compressImage, storeMediaBlob, storeFileHandle, generateVideoThumbnail } from '../utils/mediaStorage';
+import { compressImage, storeMediaBlob, storeFileHandle, generateVideoThumbnail, createLiveObjectUrl } from '../utils/mediaStorage';
 import { parseMediaUrl, fetchLinkMetadata, type ParsedMedia } from '../utils/mediaUrlParser';
 import {
   type BackgroundPlaylistConfig,
@@ -448,13 +448,17 @@ export const BackgroundModal: React.FC<BackgroundModalProps> = ({
           const { thumbnailDataUrl, duration } = await generateVideoThumbnail(file);
           let storageKey: string | undefined;
           let hasHandle = false;
-          if (fileHandle) {
-            storageKey = await storeFileHandle(mediaId, fileHandle);
-            hasHandle = true;
-          } else if (file.size <= MAX_IDB_PERSIST_BYTES) {
-            storageKey = await storeMediaBlob(mediaId, file);
+          try {
+            if (fileHandle) {
+              storageKey = await storeFileHandle(mediaId, fileHandle);
+              hasHandle = true;
+            } else if (file.size <= MAX_IDB_PERSIST_BYTES) {
+              storageKey = await storeMediaBlob(mediaId, file);
+            }
+          } catch (storageErr) {
+            console.warn('Skipping IndexedDB video persistence on mobile quota limit:', storageErr);
           }
-          const displayUrl = URL.createObjectURL(file);
+          const displayUrl = createLiveObjectUrl(file);
 
           const created = addCustomImage(
             {
@@ -475,8 +479,13 @@ export const BackgroundModal: React.FC<BackgroundModalProps> = ({
           lastApplied = { url: displayUrl, name: title, isVideo: true, id: mediaId };
         } else {
           const { blob, thumbnailDataUrl } = await compressImage(file);
-          const storageKey = await storeMediaBlob(mediaId, blob);
-          const displayUrl = URL.createObjectURL(blob);
+          let storageKey: string | undefined;
+          try {
+            storageKey = await storeMediaBlob(mediaId, blob);
+          } catch (storageErr) {
+            console.warn('Skipping IndexedDB image persistence:', storageErr);
+          }
+          const displayUrl = createLiveObjectUrl(blob);
 
           const created = addCustomImage(
             {
@@ -1193,7 +1202,7 @@ export const BackgroundModal: React.FC<BackgroundModalProps> = ({
                       <input
                         type="file"
                         multiple
-                        accept="image/*,video/mp4,video/webm,video/quicktime,video/mov,video/x-matroska"
+                        accept="image/*,video/*,.mp4,.webm,.mov,.mkv,.m4v"
                         disabled={isUploadingFile}
                         onChange={handleFileUpload}
                         className="hidden"

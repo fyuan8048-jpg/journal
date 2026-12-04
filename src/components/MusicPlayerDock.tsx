@@ -4,6 +4,7 @@ import { type MusicTrack, soundEngine, BUILTIN_MUSIC_TRACKS } from '../audio/sou
 import { DEFAULT_AUDIO_FX, isAudioFxActive, type AppMode, type AudioFxSettings } from '../utils/countdown';
 import { useAuth } from '../context/AuthContext';
 import { get as idbGet } from 'idb-keyval';
+import { createLiveObjectUrl, isLiveBlobUrl } from '../utils/mediaStorage';
 import { AudioFxControls } from './AudioFxControls';
 
 interface MusicPlayerDockProps {
@@ -72,19 +73,20 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
     if (!track.isCustom || track.isYouTube || track.isSpotify || track.url.startsWith('synthetic:')) {
       return track;
     }
-    if (track.url && !track.url.startsWith('blob:')) {
+    if (track.url && (!track.url.startsWith('blob:') || isLiveBlobUrl(track.url))) {
       return track;
     }
     try {
       const blob = await idbGet(`media_blob_${track.id}`);
       if (blob instanceof Blob) {
-        return { ...track, url: URL.createObjectURL(blob) };
+        return { ...track, url: createLiveObjectUrl(blob) };
       }
     } catch {}
     return track;
   };
 
   const handleTogglePlay = async () => {
+    soundEngine.init(true);
     onAudioInteraction?.();
     const next = !isMusicPlaying;
     if (!next) {
@@ -104,6 +106,7 @@ export const MusicPlayerDock: React.FC<MusicPlayerDockProps> = ({
   };
 
   const handleNextTrack = async () => {
+    soundEngine.init(true);
     onAudioInteraction?.();
     const customTracks = currentUser?.preferences?.customMusicTracks || [];
     const allTracks = [...BUILTIN_MUSIC_TRACKS, ...customTracks];

@@ -38,6 +38,7 @@ interface BackgroundVideoControlsProps {
   onOpenPlaylistModal?: () => void;
   isHudVisible?: boolean;
   onHudHoverChange?: (hovering: boolean) => void;
+  onExpandedChange?: (expanded: boolean) => void;
 }
 
 export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = ({
@@ -62,9 +63,16 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
   onOpenPlaylistModal,
   isHudVisible = true,
   onHudHoverChange,
+  onExpandedChange,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const fxActive = isAudioFxActive(audioFx);
+
+  React.useEffect(() => {
+    return () => {
+      onExpandedChange?.(false);
+    };
+  }, [onExpandedChange]);
 
   const limitationNote = isDriveEmbed
     ? 'Google Drive preview embed controls its own playback — connect Google Drive in Artworks for full Video FX.'
@@ -78,7 +86,11 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
     <div
       onMouseEnter={() => onHudHoverChange?.(true)}
       onMouseLeave={() => onHudHoverChange?.(false)}
-      className={`fixed bottom-20 sm:bottom-4 left-3 sm:left-4 z-40 flex flex-col items-start select-none transition-all duration-500 motion-reduce:transition-none ${
+      onTouchStart={() => onHudHoverChange?.(true)}
+      onTouchEnd={() => onHudHoverChange?.(false)}
+      className={`fixed bottom-20 sm:bottom-4 left-3 sm:left-4 transform-gpu ${
+        isExpanded ? 'z-[45]' : 'z-40'
+      } flex flex-col items-start select-none transition-all duration-500 motion-reduce:transition-none ${
         isHudVisible
           ? 'opacity-100 translate-y-0 pointer-events-auto'
           : 'opacity-0 translate-y-2 pointer-events-none'
@@ -93,7 +105,9 @@ export const BackgroundVideoControls: React.FC<BackgroundVideoControlsProps> = (
         <div className="flex items-center gap-1">
           <button
             onClick={() => {
-              setIsExpanded(!isExpanded);
+              const next = !isExpanded;
+              setIsExpanded(next);
+              onExpandedChange?.(next);
               soundEngine.playUiClick();
             }}
             onMouseEnter={() => soundEngine.playUiHover()}

@@ -63,6 +63,16 @@ export function applyMediaSpeedAndPitch(
   } catch {}
 }
 
+export function hasActiveWebAudioDsp(fx?: AudioFxSettings | null): boolean {
+  if (!fx) return false;
+  return (
+    fx.reverbMix > 0.5 ||
+    fx.bassBoostDb > 0.1 ||
+    fx.eightDEnabled ||
+    Math.abs(fx.pan) > 1
+  );
+}
+
 const YOUTUBE_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export function snapYouTubePlaybackRate(speed: number): number {
@@ -186,6 +196,12 @@ export class AudioFxChannel {
 
   public getSettings(): AudioFxSettings {
     return this.currentSettings;
+  }
+
+  public isMediaElementAttached(media: HTMLMediaElement | null): boolean {
+    if (!media) return false;
+    const existing = elementSourceMap.get(media);
+    return Boolean(existing && existing.ctx === this.ctx && this.connectedSource === existing.source);
   }
 
   public attachMediaElement(media: HTMLMediaElement, url: string): boolean {

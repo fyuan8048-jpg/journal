@@ -177,7 +177,7 @@ export const HeaderDock: React.FC<HeaderDockProps> = ({
 
   return (
     <header
-      className={`fixed top-0 inset-x-0 z-40 px-3 pt-3 sm:px-5 sm:pt-4 flex flex-col gap-2 select-none max-w-full transition-all duration-500 motion-reduce:transition-none pointer-events-none ${
+      className={`fixed top-0 inset-x-0 z-40 transform-gpu px-3 pt-3 sm:px-5 sm:pt-4 flex flex-col gap-2 select-none max-w-full transition-all duration-500 motion-reduce:transition-none pointer-events-none ${
         isHudVisible || isMoreOpen
           ? 'opacity-100 translate-y-0'
           : 'opacity-0 -translate-y-1'
